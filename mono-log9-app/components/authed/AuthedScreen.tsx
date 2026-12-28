@@ -108,6 +108,20 @@ function toErrorMessage(error: unknown): string | null {
   return null;
 }
 
+function markCursorForRefresh(data: PostsInfiniteData): PostsInfiniteData {
+  const lastPage = data.pages.at(-1);
+  if (!lastPage || lastPage.needsCursorRefresh) {
+    return data;
+  }
+  return {
+    ...data,
+    pages: [
+      ...data.pages.slice(0, -1),
+      { items: lastPage.items, hasNext: false, nextCursor: null, needsCursorRefresh: true },
+    ],
+  };
+}
+
 function formatNowDate(): string {
   return formatJstDateTime(new Date());
 }
@@ -357,10 +371,15 @@ export default function AuthedScreen({
   const postsRef = useLatestRef(posts);
   const initialErrorMessage =
     !listQuery.data && listQuery.isError ? toErrorMessage(listQuery.error) : null;
+  // setQueryData で取得エラーがクリアされても、カーソルが再構築されるまで再試行を残す。
+  const hasListRefreshError = isTrashView && !listQuery.isFetching &&
+    (listQuery.isRefetchError || Boolean(listQuery.data?.pages.at(-1)?.needsCursorRefresh));
   const nextPageErrorMessage =
-    !!listQuery.data && listQuery.isFetchNextPageError ? toErrorMessage(listQuery.error) : null;
+    listQuery.data && (listQuery.isFetchNextPageError || hasListRefreshError)
+      ? toErrorMessage(listQuery.error) ?? "一覧の再取得に失敗しました。"
+      : null;
   const isInitialLoading = !listQuery.data && (listQuery.isLoading || listQuery.isFetching);
-  const isNextPageLoading = listQuery.isFetchingNextPage;
+  const isNextPageLoading = listQuery.isFetchingNextPage || (isTrashView && listQuery.isRefetching);
   const scrollStorageKey = React.useMemo(() => getScrollStorageKey(listCondition), [listCondition]);
   const { isRestoringScroll, saveCurrentScroll: saveCurrentScrollFromHook } =
     usePostsScrollRestoration({
@@ -371,7 +390,7 @@ export default function AuthedScreen({
     });
   const { loadMoreSentinelRef } = useInfiniteLoadMore({
     hasNextPage: Boolean(listQuery.hasNextPage),
-    isFetchingNextPage: listQuery.isFetchingNextPage,
+    isFetchingNextPage: listQuery.isFetching,
     isRestoringScroll,
     hasNextPageError: Boolean(nextPageErrorMessage),
     isQueryNormalizing: rawNormalizedQuery.changed,
@@ -385,8 +404,15 @@ export default function AuthedScreen({
   }, [retryInitialLoadRef]);
 
   const handleRetryNextPageLoad = React.useCallback(() => {
+    if (hasListRefreshError || listQuery.error?.code === "INVALID_CURSOR") {
+      if (isTrashView && listQuery.error?.code === "INVALID_CURSOR") {
+        queryClient.setQueryData<PostsInfiniteData>(queryKey, (data) => data && markCursorForRefresh(data));
+      }
+      void retryInitialLoadRef.current();
+      return;
+    }
     void retryNextPageLoadRef.current();
-  }, [retryNextPageLoadRef]);
+  }, [hasListRefreshError, isTrashView, listQuery.error?.code, queryClient, queryKey, retryInitialLoadRef, retryNextPageLoadRef]);
 
   React.useLayoutEffect(() => {
     saveCurrentScrollRef.current = saveCurrentScrollFromHook;
@@ -558,14 +584,22 @@ export default function AuthedScreen({
           continue;
         }
 
-        queryClient.setQueryData<PostsInfiniteData>(key, (current) => {
-          if (!current) {
-            return current;
-          }
-
-          const nextItems = updater(condition, flattenInfiniteItems(current));
-          return rebuildInfiniteData(current, nextItems);
-        });
+        const items = flattenInfiniteItems(data);
+        const nextItems = updater(condition, items);
+        const nextData = rebuildInfiniteData(data, nextItems);
+        const lastPage = nextData.pages.at(-1);
+        if (
+          condition.view === "trash" &&
+          lastPage?.nextCursor &&
+          lastPage.cursorAnchorId &&
+          !nextItems.some((item) => item.id === lastPage.cursorAnchorId)
+        ) {
+          // 削除・復元した末尾を起点にせず、先頭から取得済みページ数分のカーソルを再構築する。
+          queryClient.setQueryData(key, markCursorForRefresh(nextData));
+          void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "all" });
+        } else {
+          queryClient.setQueryData(key, nextData);
+        }
         updatedCount += 1;
       }
 
@@ -867,10 +901,15 @@ export default function AuthedScreen({
   }, [applyOptimisticView, effectiveQueryStringRef, hasUnsavedEdits, runOrConfirmRef]);
 
   React.useEffect(() => {
-    if (!isTrashView) {
-      setSelectedTrashPostIds(new Set());
-    }
-  }, [isTrashView]);
+    setSelectedTrashPostIds((current) => {
+      if (current.size === 0) {
+        return current;
+      }
+      const visibleIds = new Set(trashPosts.map((post) => post.id));
+      const next = new Set([...current].filter((id) => visibleIds.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [trashPosts]);
 
   const canDeleteSelection = isTrashView && selectedTrashPostIds.size > 0;
 

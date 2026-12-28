@@ -14,6 +14,23 @@ function createPost(id: string, createdAt: string): PostRecord {
 }
 
 describe("infiniteData helpers", () => {
+  it("keeps every loaded trash post through the original cursor after prepending", () => {
+    const [added, first, anchor, older] = ["new", "first", "anchor", "older"].map((id) =>
+      createPost(id, "2026-02-18 10:00")
+    );
+    const current: PostsInfiniteData = {
+      pageParams: [undefined],
+      pages: [{ items: [first, anchor], hasNext: true, nextCursor: "opaque", cursorAnchorId: anchor.id }],
+    };
+    const rebuilt = rebuildInfiniteData(current, [added, first, anchor, older]);
+    expect(rebuilt.pages[0]).toMatchObject({ nextCursor: "opaque", cursorAnchorId: anchor.id });
+    const loaded = flattenInfiniteItems({
+      pageParams: [undefined, "opaque"],
+      pages: [...rebuilt.pages, { items: [older], hasNext: false, nextCursor: null }],
+    });
+    expect(loaded.map((post) => post.id)).toEqual(["new", "first", "anchor", "older"]);
+  });
+
   it("flattens pages", () => {
     const data: PostsInfiniteData = {
       pageParams: [undefined],

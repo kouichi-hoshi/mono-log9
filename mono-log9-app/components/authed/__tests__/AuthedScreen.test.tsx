@@ -1191,8 +1191,8 @@ describe("AuthedScreen", () => {
           return {
             ok: false,
             error: {
-              code: "INVALID_CURSOR",
-              message: "cursor is invalid",
+              code: "INTERNAL_ERROR",
+              message: "追加取得に失敗しました",
             },
           };
         }
@@ -1243,10 +1243,14 @@ describe("AuthedScreen", () => {
       });
       expect(getPostActionsMock().listPostsAction).toHaveBeenCalledTimes(2);
 
+      const requests = getPostActionsMock().listPostsAction.mock.calls;
+      const failedCursor = requests[1][0].cursor;
+      expect(failedCursor).toBe("post-109");
       await user.click(screen.getByRole("button", { name: "追加取得を再試行" }));
       await waitFor(() => {
         expect(getPostActionsMock().listPostsAction).toHaveBeenCalledTimes(3);
       });
+      expect(requests[2][0].cursor).toBe(failedCursor);
     } finally {
       global.IntersectionObserver = originalIntersectionObserver;
     }
@@ -2193,6 +2197,264 @@ describe("AuthedScreen", () => {
     expect(screen.getByText("表示中の投稿を選択")).toBeInTheDocument();
   });
 
+  function mockLoadMoreObserver() {
+    const originalObserver = global.IntersectionObserver;
+    const observe = jest.fn();
+    const observer = jest.fn((callback: IntersectionObserverCallback) => ({
+      observe: () => observe(callback),
+      disconnect: jest.fn(),
+      unobserve: jest.fn(),
+    }));
+    global.IntersectionObserver = observer as unknown as typeof IntersectionObserver;
+    return {
+      async triggerLoadMore() {
+        await waitFor(() => expect(observe).toHaveBeenCalled());
+        const onIntersect = observe.mock.calls[observe.mock.calls.length - 1][0];
+        act(() => onIntersect([{ isIntersecting: true }]));
+      },
+      restore() {
+        global.IntersectionObserver = originalObserver;
+      },
+    };
+  }
+
+  it("keeps the trash cursor row when moving a memo before loading the next page", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction } = getPostActionsMock();
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    listPostsAction.mockResolvedValueOnce({
+      ok: true,
+      data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+    });
+    const { triggerLoadMore, restore } = mockLoadMoreObserver();
+    try {
+      renderAuthedScreen();
+      await screen.findByTestId("trash-post-card-trash-002");
+      await user.click(screen.getByRole("button", { name: "メモ" }));
+      const memo = await screen.findByTestId("post-card-post-001");
+      await user.click(within(memo).getByRole("button", { name: "削除" }));
+      await waitFor(() => expect(memo).not.toBeInTheDocument());
+
+      await user.click(screen.getByRole("button", { name: "ごみ箱" }));
+      await screen.findByTestId("trash-post-card-post-001");
+      expect(screen.getByTestId("trash-post-card-trash-002")).toBeInTheDocument();
+      expect(screen.queryByTestId("trash-post-card-trash-003")).not.toBeInTheDocument();
+      await triggerLoadMore();
+      await screen.findByTestId("trash-post-card-trash-003");
+      const ids = screen.getAllByTestId(/^trash-post-card-/).map((card) => card.dataset.testid);
+      expect(ids).toEqual([
+        "trash-post-card-post-001",
+        "trash-post-card-trash-001",
+        "trash-post-card-trash-002",
+        "trash-post-card-trash-003",
+      ]);
+      expect(listPostsAction).toHaveBeenLastCalledWith(
+        expect.objectContaining({ view: "trash", cursor: "trash-002" })
+      );
+    } finally {
+      restore();
+    }
+  });
+
+  it("retains only selected rows still present after restoring a separate cursor row", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction, deleteTrashPostsAction } = getPostActionsMock();
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    const anchor = { ...trash[1], id: "trash-anchor" };
+    mutablePosts.push(anchor);
+    listPostsAction.mockResolvedValueOnce({
+      ok: true,
+      data: { items: [...trash.slice(0, 2), anchor], hasNext: true, nextCursor: anchor.id },
+    });
+    renderAuthedScreen();
+    await user.click(await screen.findByRole("checkbox", { name: "trash-001を選択" }));
+    await user.click(screen.getByRole("checkbox", { name: "trash-002を選択" }));
+    mutablePosts = mutablePosts.filter((post) => post.id !== "trash-002");
+    const card = screen.getByTestId("trash-post-card-trash-anchor");
+    await user.click(within(card).getByRole("button", { name: "復元" }));
+
+    expect(await screen.findByRole("checkbox", { name: "trash-003を選択" })).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "trash-001を選択" })).toBeChecked();
+    expect(screen.getByText("1件選択中")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+    await user.click(screen.getByRole("button", { name: "完全に削除する" }));
+    expect(deleteTrashPostsAction).toHaveBeenCalledWith({ postIds: ["trash-001"] });
+  });
+
+  it("reloads trash from the start after deleting every loaded row with more pages pending", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction, deleteTrashPostsAction } = getPostActionsMock();
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    listPostsAction.mockResolvedValueOnce({
+      ok: true,
+      data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+    });
+
+    renderAuthedScreen();
+    await screen.findByRole("checkbox", { name: "trash-002を選択" });
+    expect(screen.queryByRole("checkbox", { name: "trash-003を選択" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "表示中の投稿を選択" }));
+    await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+    await user.click(screen.getByRole("button", { name: "完全に削除する" }));
+
+    expect(deleteTrashPostsAction).toHaveBeenCalledWith({ postIds: ["trash-001", "trash-002"] });
+    expect(await screen.findByRole("checkbox", { name: "trash-003を選択" })).not.toBeChecked();
+    expect(listPostsAction).toHaveBeenCalledTimes(2);
+    expect(listPostsAction.mock.calls[1][0].cursor).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "追加取得を再試行" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeDisabled();
+  });
+
+  it("hides the empty state and retries from the start when refreshing trash after deletion fails", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction, deleteTrashPostsAction } = getPostActionsMock();
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    listPostsAction
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { code: "INTERNAL_ERROR", message: "一覧の再取得に失敗しました" },
+      });
+
+    renderAuthedScreen();
+    await screen.findByRole("checkbox", { name: "trash-002を選択" });
+    await user.click(screen.getByRole("checkbox", { name: "表示中の投稿を選択" }));
+    await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+    await user.click(screen.getByRole("button", { name: "完全に削除する" }));
+
+    await screen.findByText("一覧の再取得に失敗しました");
+    expect(screen.queryByText("投稿がありません。")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "追加取得を再試行" }));
+    await screen.findByRole("checkbox", { name: "trash-003を選択" });
+    expect(listPostsAction).toHaveBeenCalledTimes(3);
+    expect(listPostsAction.mock.calls[2][0].cursor).toBeUndefined();
+    expect(deleteTrashPostsAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("一覧の再取得に失敗しました")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "追加取得を再試行" })).not.toBeInTheDocument();
+  });
+
+  it("preserves manual retry after another deletion while trash refresh has failed", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction, deleteTrashPostsAction } = getPostActionsMock();
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    listPostsAction
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { code: "INTERNAL_ERROR", message: "一覧の再取得に失敗しました" },
+      });
+
+    renderAuthedScreen();
+    const anchor = await screen.findByTestId("trash-post-card-trash-002");
+    await user.click(within(anchor).getByRole("button", { name: "完全に削除" }));
+    await screen.findByText("一覧の再取得に失敗しました");
+    const remaining = screen.getByTestId("trash-post-card-trash-001");
+    await user.click(within(remaining).getByRole("button", { name: "完全に削除" }));
+    await waitFor(() => expect(remaining).not.toBeInTheDocument());
+    expect(screen.queryByText("投稿がありません。")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "追加取得を再試行" }));
+
+    await screen.findByRole("checkbox", { name: "trash-003を選択" });
+    expect(deleteTrashPostsAction).toHaveBeenCalledTimes(2);
+    expect(listPostsAction.mock.calls[2][0].cursor).toBeUndefined();
+    expect(screen.queryByRole("button", { name: "追加取得を再試行" })).not.toBeInTheDocument();
+  });
+
+  it("refreshes both loaded pages when the second page cursor is deleted", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction } = getPostActionsMock();
+    const template = mutablePosts.find((post) => post.id === "trash-001")!;
+    mutablePosts = Array.from({ length: 21 }, (_, index) => ({
+      ...template,
+      id: `trash-${index + 101}`,
+      trashedAtEpochMs: Date.UTC(2026, 1, 21 - index),
+    }));
+    const { triggerLoadMore, restore } = mockLoadMoreObserver();
+    try {
+      renderAuthedScreen();
+      await screen.findByTestId("trash-post-card-trash-110");
+      await triggerLoadMore();
+      const anchor = await screen.findByTestId("trash-post-card-trash-120");
+      expect(screen.queryByTestId("trash-post-card-trash-121")).not.toBeInTheDocument();
+      await user.click(within(anchor).getByRole("button", { name: "完全に削除" }));
+
+      await screen.findByTestId("trash-post-card-trash-121");
+      expect(screen.getAllByTestId(/^trash-post-card-/)).toHaveLength(20);
+      expect(screen.getByTestId("trash-post-card-trash-119")).toBeInTheDocument();
+      expect(screen.queryByTestId("trash-post-card-trash-120")).not.toBeInTheDocument();
+      expect(listPostsAction.mock.calls.map(([input]) => input.cursor)).toEqual([
+        undefined, "trash-110", undefined, "trash-110",
+      ]);
+    } finally {
+      restore();
+    }
+  });
+
+  it.each([
+    { scenario: "removes stale selection", selectBoth: false },
+    { scenario: "preserves remaining selection", selectBoth: true },
+  ])("$scenario when retrying trash pagination after cursor deletion", async ({ selectBoth }) => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { listPostsAction } = getPostActionsMock();
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    listPostsAction
+      .mockResolvedValueOnce({
+        ok: true,
+        data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        error: { code: "INVALID_CURSOR", message: "cursor is invalid" },
+      });
+    const { triggerLoadMore, restore } = mockLoadMoreObserver();
+    try {
+      renderAuthedScreen();
+      await screen.findByRole("checkbox", { name: "trash-002を選択" });
+      if (selectBoth) await user.click(screen.getByRole("checkbox", { name: "trash-001を選択" }));
+      await user.click(screen.getByRole("checkbox", { name: "trash-002を選択" }));
+      mutablePosts = mutablePosts.filter((post) => post.id !== "trash-002");
+      await triggerLoadMore();
+      const retry = await screen.findByRole("button", { name: "追加取得を再試行" });
+      expect(listPostsAction.mock.calls[1][0].cursor).toBe("trash-002");
+      await user.click(retry);
+
+      await waitFor(() => expect(listPostsAction).toHaveBeenCalledTimes(3));
+      expect(listPostsAction.mock.calls[2][0].cursor).toBeUndefined();
+      await screen.findByRole("checkbox", { name: "trash-003を選択" });
+      expect(screen.queryByRole("checkbox", { name: "trash-002を選択" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "追加取得を再試行" })).not.toBeInTheDocument();
+      const bulk = screen.getByRole("button", { name: "選択した投稿を完全に削除" });
+      if (selectBoth) {
+        expect(screen.getByRole("checkbox", { name: "trash-001を選択" })).toBeChecked();
+        expect(screen.getByText("1件選択中")).toBeInTheDocument();
+        await user.click(bulk);
+        await user.click(screen.getByRole("button", { name: "完全に削除する" }));
+        expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledWith({
+          postIds: ["trash-001"],
+        });
+      } else {
+        expect(bulk).toBeDisabled();
+        expect(screen.queryByText(/件選択中$/)).not.toBeInTheDocument();
+        expect(screen.getByRole("checkbox", { name: "表示中の投稿を選択" })).not.toBeChecked();
+      }
+    } finally {
+      restore();
+    }
+  });
+
   it("deletes only previously selected IDs after loading more trash posts", async () => {
     const user = userEvent.setup();
     getNavigationMock().__mockNavigation.setQuery("view=trash");
@@ -2202,22 +2464,13 @@ describe("AuthedScreen", () => {
       data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
     });
 
-    const originalObserver = global.IntersectionObserver;
-    const observe = jest.fn();
-    const observer = jest.fn((callback: IntersectionObserverCallback) => ({
-      observe: () => observe(callback),
-      disconnect: jest.fn(),
-      unobserve: jest.fn(),
-    }));
-    global.IntersectionObserver = observer as unknown as typeof IntersectionObserver;
+    const { triggerLoadMore, restore } = mockLoadMoreObserver();
     try {
       renderAuthedScreen();
       await screen.findByRole("checkbox", { name: "trash-001を選択" });
       await user.click(screen.getByRole("checkbox", { name: "表示中の投稿を選択" }));
       expect(screen.getByText("2件選択中")).toBeInTheDocument();
-      await waitFor(() => expect(observe).toHaveBeenCalled());
-      const onIntersect = observe.mock.calls[observe.mock.calls.length - 1][0];
-      act(() => onIntersect([{ isIntersecting: true }]));
+      await triggerLoadMore();
 
       const extra = await screen.findByRole("checkbox", { name: "trash-003を選択" });
       expect(extra).not.toBeChecked();
@@ -2234,7 +2487,7 @@ describe("AuthedScreen", () => {
       expect(screen.getByRole("checkbox", { name: "trash-003を選択" })).not.toBeChecked();
       expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeDisabled();
     } finally {
-      global.IntersectionObserver = originalObserver;
+      restore();
     }
   });
 
@@ -3120,4 +3373,31 @@ describe("AuthedScreen", () => {
     });
     expect(screen.queryByLabelText("ノートタイトル")).not.toBeInTheDocument();
   });
+
+  it.each(["完全に削除", "復元"])(
+    "refetches trash from the start and preserves other selections after %s on the last loaded row",
+    async (action) => {
+      const user = userEvent.setup();
+      getNavigationMock().__mockNavigation.setQuery("view=trash");
+      const { listPostsAction } = getPostActionsMock();
+      const trash = mutablePosts.filter((post) => post.trashedAt);
+      listPostsAction.mockResolvedValueOnce({
+        ok: true,
+        data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+      });
+
+      renderAuthedScreen();
+      const lastRow = await screen.findByTestId("trash-post-card-trash-002");
+      await user.click(screen.getByRole("checkbox", { name: "表示中の投稿を選択" }));
+      expect(screen.getByText("2件選択中")).toBeInTheDocument();
+      await user.click(within(lastRow).getByRole("button", { name: action }));
+
+      expect(await screen.findByRole("checkbox", { name: "trash-003を選択" })).not.toBeChecked();
+      expect(listPostsAction).toHaveBeenCalledTimes(2);
+      expect(listPostsAction.mock.calls[1][0].cursor).toBeUndefined();
+      expect(screen.queryByRole("checkbox", { name: "trash-002を選択" })).not.toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "trash-001を選択" })).toBeChecked();
+      expect(screen.getByText("1件選択中")).toBeInTheDocument();
+    }
+  );
 });

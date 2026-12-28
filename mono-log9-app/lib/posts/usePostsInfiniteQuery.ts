@@ -1,8 +1,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { listPostsAction } from "@/app/actions/postActions";
-import type { PostsInfiniteData } from "@/lib/posts/infiniteData";
+import type { PostsInfiniteData, PostsPage } from "@/lib/posts/infiniteData";
 import { postsListQueryKey, type PostsListCondition } from "@/lib/posts/queryKeys";
-import type { ListPostsResult } from "@/lib/posts/types";
 
 const PAGE_SIZE = 10;
 const STALE_TIME_MS = 5 * 60 * 1000;
@@ -28,7 +27,7 @@ export function usePostsInfiniteQuery(
   options: UsePostsInfiniteQueryOptions = {}
 ) {
   const expectedActorUserId = options.expectedActorUserId;
-  return useInfiniteQuery<ListPostsResult, PostsListQueryError, PostsInfiniteData, ReturnType<typeof postsListQueryKey>, string | undefined>({
+  return useInfiniteQuery<PostsPage, PostsListQueryError, PostsInfiniteData, ReturnType<typeof postsListQueryKey>, string | undefined>({
     queryKey: postsListQueryKey(condition),
     enabled: options.enabled ?? true,
     initialPageParam: undefined,
@@ -50,7 +49,11 @@ export function usePostsInfiniteQuery(
         throw new PostsListQueryError(result.error.code, result.error.message);
       }
 
-      return result.data;
+      const page = result.data;
+      if (condition.view === "trash" && page.nextCursor) {
+        return { ...page, cursorAnchorId: page.items.at(-1)?.id };
+      }
+      return page;
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });

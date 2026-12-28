@@ -168,6 +168,7 @@ function Container2({
       <LoadingStates
         showEmpty={
           !initialErrorMessage &&
+          !nextPageErrorMessage &&
           !isInitialLoading &&
           !isNextPageLoading &&
           (isTrashView ? trashPosts.length === 0 : posts.length === 0)

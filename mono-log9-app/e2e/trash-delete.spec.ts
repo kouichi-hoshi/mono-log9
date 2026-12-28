@@ -2,8 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 test.describe.configure({ mode: "serial" });
 
-async function createTrashedMemo(page: Page, content: string) {
-  await page.goto("/?stubAuth=1&view=memo");
+async function saveAndTrashMemo(page: Page, content: string) {
   await page.getByLabel("メモ本文").fill(content);
   await page.getByRole("button", { name: "保存する" }).click();
 
@@ -11,7 +10,11 @@ async function createTrashedMemo(page: Page, content: string) {
   await expect(memoCard).toBeVisible();
   await memoCard.getByRole("button", { name: "削除" }).first().click();
   await expect(memoCard).toHaveCount(0);
+}
 
+async function createTrashedMemo(page: Page, content: string) {
+  await page.goto("/?stubAuth=1&view=memo");
+  await saveAndTrashMemo(page, content);
   await page.goto("/?stubAuth=1&view=trash");
   await expect(page.getByText(content)).toBeVisible();
 }
@@ -136,4 +139,39 @@ test("trash delete: 選択した投稿を完全に削除できる", async ({ pag
   await page.getByRole("button", { name: "完全に削除する" }).click();
 
   await expect(page.getByText(content)).toHaveCount(0);
+});
+
+test("trash delete: 表示中の10件を完全に削除すると未取得の投稿が表示される", async ({ page }) => {
+  test.slow();
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await page.goto("/?stubAuth=1&view=memo");
+  const prefix = `e2e-trash-pagination-${Date.now()}-`;
+  const contents = Array.from({ length: 11 }, (_, i) => prefix + String(i).padStart(2, "0"));
+  for (const content of contents) {
+    await saveAndTrashMemo(page, content);
+  }
+
+  await page.goto("/?stubAuth=1&view=trash");
+  const cards = page.locator('[data-testid^="trash-post-card-"]');
+  await expect(cards).toHaveCount(10);
+  await expect(page.getByTestId("posts-load-more-sentinel")).toBeAttached();
+  const loaded = await cards.allTextContents();
+  const remaining = contents.filter((content) => !loaded.some((text) => text.includes(content)));
+  expect(remaining.length).toBeGreaterThan(0);
+
+  await page.getByRole("checkbox", { name: "表示中の投稿を選択" }).click();
+  await expect(page.getByText("10件選択中")).toBeVisible();
+  const bulk = page.getByRole("button", { name: "選択した投稿を完全に削除" });
+  await bulk.click();
+  await expect(page.getByRole("alertdialog")).toHaveAccessibleName("10件の投稿を完全に削除しますか?");
+  await page.getByRole("button", { name: "完全に削除する" }).click();
+
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  const previouslyUnloaded = cards.filter({ hasText: new RegExp(remaining.join("|")) });
+  await expect(previouslyUnloaded.first()).toBeVisible();
+  const refreshed = await cards.allTextContents();
+  for (const text of loaded) expect(refreshed).not.toContain(text);
+  await expect(bulk).toBeDisabled();
+  await expect(page.getByRole("button", { name: "追加取得を再試行" })).toHaveCount(0);
+  await expect(page.getByText("cursor is invalid")).toHaveCount(0);
 });

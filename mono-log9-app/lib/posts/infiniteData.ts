@@ -1,7 +1,13 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import type { ListPostsResult, PostRecord } from "@/lib/posts/types";
 
-export type PostsInfiniteData = InfiniteData<ListPostsResult, string | undefined>;
+export type PostsPage = ListPostsResult & {
+  // ごみ箱の取得時に記録する。キャッシュ更新後の表示順からは推測しない。
+  cursorAnchorId?: string;
+  needsCursorRefresh?: boolean;
+};
+
+export type PostsInfiniteData = InfiniteData<PostsPage, string | undefined>;
 
 export function flattenInfiniteItems(data: PostsInfiniteData | undefined): PostRecord[] {
   if (!data) {
@@ -22,8 +28,14 @@ export function rebuildInfiniteData(current: PostsInfiniteData, nextItems: PostR
   const pageSizes = current.pages.map((page) => page.items.length);
   const lastPage = current.pages[current.pages.length - 1];
   const capacity = pageSizes.reduce((sum, size) => sum + size, 0);
-  const fittedItems =
-    lastPage?.hasNext === true && capacity > 0 ? nextItems.slice(0, capacity) : nextItems;
+  let fittedItems = nextItems;
+  if (lastPage.cursorAnchorId) {
+    // 先頭に追加しても境界の投稿まで残す。境界より後は次ページで取得する。
+    const boundary = nextItems.findIndex((item) => item.id === lastPage.cursorAnchorId);
+    if (boundary >= 0) fittedItems = nextItems.slice(0, boundary + 1);
+  } else if (lastPage.hasNext && capacity > 0) {
+    fittedItems = nextItems.slice(0, capacity);
+  }
 
   let offset = 0;
   const pages = current.pages.map((page, index) => {

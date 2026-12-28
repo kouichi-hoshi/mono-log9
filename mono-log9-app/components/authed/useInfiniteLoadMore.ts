@@ -8,7 +8,7 @@ export type UseInfiniteLoadMoreInput = {
   isRestoringScroll: boolean;
   hasNextPageError: boolean;
   isQueryNormalizing: boolean;
-  fetchNextPage: () => Promise<unknown>;
+  fetchNextPage: (options: { cancelRefetch: boolean }) => Promise<unknown>;
 };
 
 export type UseInfiniteLoadMoreOutput = {
@@ -56,7 +56,7 @@ export function useInfiniteLoadMore({
         return;
       }
 
-      void fetchNextPage();
+      void fetchNextPage({ cancelRefetch: false });
     });
 
     observer.observe(target);
