@@ -206,10 +206,10 @@ cursor仕様:
 
 - `deleteTrashPosts(postIds)`
   - all-or-nothing で実行する
-  - `where: { id: { in: postIds }, authorId, status: trashed }` で存在確認し、件数不一致なら `NOT_FOUND`
-  - 件数一致時のみ対象IDを物理削除し、削除できたIDを返す
-- `emptyTrash()`
-  - `where: { authorId, status: trashed }` を全件削除
+  - IDの重複を除き、空なら削除せず空配列を返す
+  - トランザクション内で `where: { id: { in: postIds }, authorId, status: trashed }` を条件に `deleteMany` を実行する
+  - 削除件数が指定ID数に一致しなければ、トランザクション内で `NOT_FOUND` を送出してロールバックする。一致した場合のみコミット後に対象IDを返す
+  - 個別操作では投稿カードのID、選択操作ではチェック済みのIDだけを渡す
 
 # エラー変換ルール
 

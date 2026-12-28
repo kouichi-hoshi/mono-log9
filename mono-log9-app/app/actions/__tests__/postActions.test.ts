@@ -1,7 +1,6 @@
 import {
   createPostAction,
   deleteTrashPostsAction,
-  emptyTrashAction,
   listPostsAction,
   moveToTrashAction,
   restoreFromTrashAction,
@@ -42,7 +41,6 @@ jest.mock("@/lib/posts/postRepository", () => ({
     moveToTrash: jest.fn(),
     restoreFromTrash: jest.fn(),
     deleteTrashPosts: jest.fn(),
-    emptyTrash: jest.fn(),
   },
 }));
 
@@ -144,7 +142,6 @@ describe("postActions", () => {
     getRepositoryMock().moveToTrash.mockResolvedValue(undefined);
     getRepositoryMock().restoreFromTrash.mockResolvedValue(undefined);
     getRepositoryMock().deleteTrashPosts.mockResolvedValue({ deletedPostIds: [TRASH_POST_ID] });
-    getRepositoryMock().emptyTrash.mockResolvedValue({ deletedCount: 3 });
 
     await expect(
       createPostAction({ mode: "memo", content: createDocFromPlainText("a") })
@@ -200,10 +197,6 @@ describe("postActions", () => {
     await expect(deleteTrashPostsAction({ postIds: [TRASH_POST_ID] })).resolves.toEqual({
       ok: true,
       data: { deletedPostIds: [TRASH_POST_ID] },
-    });
-    await expect(emptyTrashAction()).resolves.toEqual({
-      ok: true,
-      data: { deletedCount: 3 },
     });
   });
 

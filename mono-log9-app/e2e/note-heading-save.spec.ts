@@ -67,7 +67,7 @@ test("ノート新規保存後に破棄確認ダイアログを表示しない",
 
   await page.getByRole("button", { name: "保存する" }).click();
 
-  await expect(page.getByText("編集中の内容があります。破棄して続行しますか？")).toHaveCount(0);
+  await expect(page.getByText("変更を破棄しますか？")).toHaveCount(0);
   await expect(page.getByLabel("ノートタイトル")).toHaveCount(0);
   await expect(page.getByText(title)).toBeVisible();
 });

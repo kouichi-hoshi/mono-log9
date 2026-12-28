@@ -239,7 +239,7 @@ flowchart LR
 
 - hasEdits離脱確認
   - 保留中は遷移先UIを表示しない（ちらつかせない）
-  - 「編集を続ける」で保留破棄、「破棄して続行」で保留適用
+  - 「編集を続ける」で保留破棄、「変更を破棄する」で保留適用
 - URLクエリ状態
   - `view/favorite/noteComposer` 契約を維持
   - 未知クエリの保持を維持
@@ -265,7 +265,7 @@ flowchart LR
 - `cacheMutations`
   - favorite ON/OFF
   - moveToTrash / restoreFromTrash
-  - delete selected / empty trash
+  - 個別削除と選択削除
 - `useNoteComposerState`
   - create/edit 初期化
   - missing target 時のクローズ要求

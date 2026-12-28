@@ -4,6 +4,27 @@ import userEvent from "@testing-library/user-event";
 import MemoEditor from "@/components/authed/MemoEditor";
 
 describe("MemoEditor", () => {
+  it.each([
+    { isEditing: false, name: "保存する" },
+    { isEditing: true, name: "更新する" },
+  ])("uses primary styling for $name", ({ isEditing, name }) => {
+    render(
+      <MemoEditor
+        value="テストメモ"
+        onValueChange={jest.fn()}
+        onSave={jest.fn()}
+        isEditing={isEditing}
+      />
+    );
+
+    if (isEditing) {
+      expect(screen.getByRole("button", { name: "キャンセル" })).toHaveClass(
+        "border", "border-foreground/20", "bg-background"
+      );
+    }
+    expect(screen.getByRole("button", { name })).toHaveClass("bg-foreground", "text-background");
+  });
+
   it("shows validation alert when saving empty input", async () => {
     const user = userEvent.setup();
     const onSave = jest.fn();

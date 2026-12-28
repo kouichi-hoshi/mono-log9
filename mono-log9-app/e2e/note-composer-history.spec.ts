@@ -23,22 +23,22 @@ test("noteComposer: dirty時の戻るで『編集を続ける』を選ぶとモ�
   await page.getByLabel("ノートタイトル").fill("履歴保持");
 
   await page.goBack();
-  await expect(page.getByText("編集中の内容があります。破棄して続行しますか？")).toBeVisible();
+  await expect(page.getByText("変更を破棄しますか？")).toBeVisible();
   await page.getByRole("button", { name: "編集を続ける" }).click();
 
   await expect(page).toHaveURL(/view=note.*noteComposer=create/);
   await expect(page.getByLabel("ノートタイトル")).toHaveValue("履歴保持");
 });
 
-test("noteComposer: dirty時の戻るで『破棄して続行』を選ぶとモーダルを閉じる", async ({ page }) => {
+test("noteComposer: dirty時の戻るで『変更を破棄する』を選ぶとモーダルを閉じる", async ({ page }) => {
   await page.goto("/?stubAuth=1&view=note");
 
   await page.getByRole("button", { name: "ノートを書く" }).click();
   await page.getByLabel("ノートタイトル").fill("履歴破棄");
 
   await page.goBack();
-  await expect(page.getByText("編集中の内容があります。破棄して続行しますか？")).toBeVisible();
-  await page.getByRole("button", { name: "破棄して続行" }).click();
+  await expect(page.getByText("変更を破棄しますか？")).toBeVisible();
+  await page.getByRole("button", { name: "変更を破棄する" }).click();
 
   await expect(page).toHaveURL(/view=note$/);
   await expect(page.getByLabel("ノートタイトル")).toHaveCount(0);

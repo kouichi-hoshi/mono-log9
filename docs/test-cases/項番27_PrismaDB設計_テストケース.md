@@ -52,7 +52,7 @@ source:
 | TC-020 | 結合 | `moveToTrash` 冪等 | active投稿あり | 連続2回 `moveToTrash` | 2回目はno-op、失敗しない |  |  |  |
 | TC-021 | 結合 | `restoreFromTrash` 冪等 | trashed投稿あり | 連続2回 `restoreFromTrash` | 2回目はno-op、失敗しない |  |  |  |
 | TC-022 | 結合 | `deleteTrashPosts` 制約 | trashed/active混在、複数ユーザーあり | 対象ID群で削除実行 | 自分のtrashedのみ削除、不正混在時 `NOT_FOUND` |  |  |  |
-| TC-023 | 結合 | `emptyTrash` 範囲 | 複数ユーザーにtrashedあり | userAで `emptyTrash` 実行 | userA分のみ削除、deletedCountが一致 |  |  |  |
+| TC-023 | 結合 | `deleteTrashPosts` 範囲 | 自分のtrashed投稿が3件ある | 2件のIDを指定して削除する | 指定した2件のIDが返り、指定しなかった1件が残る |  |  |  |
 | TC-024 | 結合 | リポジトリ切替 | `USE_STUB_POSTS=true/false` 切替可能 | 同一Actionを両設定で実行 | trueはstub、falseはDB経路に分岐 |  |  |  |
 | TC-025 | E2E | DB経路で投稿作成〜表示 | ローカルPostgreSQL、Auth.jsログイン可能 | ログイン→作成→一覧確認 | 作成投稿が一覧に反映される |  |  |  |
 | TC-026 | E2E | 401時の再ログイン導線維持 | 401再現可能なテスト設定 | 入力→保存で401→再ログイン | 下書き保持 + ログインモーダル表示 + 再実行可能 |  |  |  |

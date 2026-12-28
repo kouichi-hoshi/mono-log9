@@ -9,7 +9,6 @@ import { toast } from "sonner";
 import {
   createPostAction,
   deleteTrashPostsAction,
-  emptyTrashAction,
   moveToTrashAction,
   restoreFromTrashAction,
   setFavoriteAction,
@@ -212,7 +211,7 @@ export default function AuthedScreen({
   const lastNoteDraftSeedKeyRef = React.useRef<string | null>(null);
   const restoredNoteDraftAppliedKeyRef = React.useRef<string | null>(null);
   const [selectedTrashPostIds, setSelectedTrashPostIds] = React.useState<Set<string>>(() => new Set());
-  const [deleteDialogMode, setDeleteDialogMode] = React.useState<"selected" | "all" | null>(null);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = React.useState(false);
   const [isDeleteSubmitting, setIsDeleteSubmitting] = React.useState(false);
   const [deleteDialogErrorMessage, setDeleteDialogErrorMessage] = React.useState<string | null>(null);
   const [isLoginDialogOpen, setIsLoginDialogOpen] = React.useState(false);
@@ -873,6 +872,15 @@ export default function AuthedScreen({
     }
   }, [isTrashView]);
 
+  const canDeleteSelection = isTrashView && selectedTrashPostIds.size > 0;
+
+  React.useEffect(() => {
+    if (!canDeleteSelection) {
+      setIsDeleteDialogOpen(false);
+      setDeleteDialogErrorMessage(null);
+    }
+  }, [canDeleteSelection]);
+
   const syncFavoriteInModeCaches = React.useCallback(
     (updated: PostRecord) => {
       const targetConditions = getFavoriteModeConditions(updated.mode);
@@ -1138,37 +1146,28 @@ export default function AuthedScreen({
   }, []);
 
   const handleRequestDeleteSelectedTrashPosts = React.useCallback(() => {
-    if (selectedTrashPostIds.size === 0) {
+    if (!canDeleteSelection || isDeleteSubmitting) {
       return;
     }
     setDeleteDialogErrorMessage(null);
-    setDeleteDialogMode("selected");
-  }, [selectedTrashPostIds]);
+    setIsDeleteDialogOpen(true);
+  }, [canDeleteSelection, isDeleteSubmitting]);
 
-  const handleRequestEmptyTrash = React.useCallback(() => {
-    if (trashPosts.length === 0) {
-      return;
-    }
-    setDeleteDialogErrorMessage(null);
-    setDeleteDialogMode("all");
-  }, [trashPosts.length]);
+  const deleteTrashPosts = React.useCallback(
+    async (postIds: string[]) => {
+      let result;
+      try {
+        result = await deleteTrashPostsAction({ postIds, expectedActorUserId });
+      } catch {
+        toast.error("削除結果を確認できませんでした。一覧を確認してください。");
+        setSelectedTrashPostIds(new Set());
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+        return;
+      }
 
-  const handleConfirmDelete = React.useCallback(async () => {
-    if (!deleteDialogMode || isDeleteSubmitting) {
-      return;
-    }
-
-    setIsDeleteSubmitting(true);
-    setDeleteDialogErrorMessage(null);
-
-    if (deleteDialogMode === "selected") {
-      const postIds = Array.from(selectedTrashPostIds);
-      const result = await deleteTrashPostsAction({ postIds, expectedActorUserId });
       if (!result.ok) {
         handleActionError(result.error);
-        setDeleteDialogErrorMessage(result.error.message);
-        setIsDeleteSubmitting(false);
-        return;
+        return result.error;
       }
 
       removePostsFromAllCaches(result.data.deletedPostIds);
@@ -1180,39 +1179,29 @@ export default function AuthedScreen({
         return next;
       });
       toast("投稿を完全に削除しました");
-      setDeleteDialogMode(null);
-      setIsDeleteSubmitting(false);
+    },
+    [expectedActorUserId, handleActionError, queryClient, queryKey, removePostsFromAllCaches]
+  );
+
+  const handleConfirmDelete = React.useCallback(async () => {
+    if (!isDeleteDialogOpen || isDeleteSubmitting || !canDeleteSelection) {
       return;
     }
 
-    const result = await emptyTrashAction({ expectedActorUserId });
-    if (!result.ok) {
-      handleActionError(result.error);
-      setDeleteDialogErrorMessage(result.error.message);
-      setIsDeleteSubmitting(false);
-      return;
-    }
-
-    updateAllCachedPostLists((condition, items) => {
-      if (condition.view === "trash") {
-        return [];
+    setIsDeleteSubmitting(true);
+    setDeleteDialogErrorMessage(null);
+    try {
+      const error = await deleteTrashPosts(Array.from(selectedTrashPostIds));
+      if (error) {
+        setDeleteDialogErrorMessage(error.message);
+      } else {
+        setIsDeleteDialogOpen(false);
       }
+    } finally {
+      setIsDeleteSubmitting(false);
+    }
+  }, [canDeleteSelection, deleteTrashPosts, isDeleteDialogOpen, isDeleteSubmitting, selectedTrashPostIds]);
 
-      return items.filter((post) => typeof post.trashedAt === "undefined");
-    });
-    setSelectedTrashPostIds(new Set());
-    toast("投稿を完全に削除しました");
-    setDeleteDialogMode(null);
-    setIsDeleteSubmitting(false);
-  }, [
-    deleteDialogMode,
-    handleActionError,
-    expectedActorUserId,
-    isDeleteSubmitting,
-    removePostsFromAllCaches,
-    selectedTrashPostIds,
-    updateAllCachedPostLists,
-  ]);
   const handleTrashDeleteConfirm = React.useCallback(() => {
     void handleConfirmDelete();
   }, [handleConfirmDelete]);
@@ -1223,7 +1212,7 @@ export default function AuthedScreen({
     }
 
     if (!open) {
-      setDeleteDialogMode(null);
+      setIsDeleteDialogOpen(false);
       setDeleteDialogErrorMessage(null);
     }
   }, [isDeleteSubmitting]);
@@ -1361,22 +1350,10 @@ export default function AuthedScreen({
   );
 
   const handlePermanentDeleteTrashPost = React.useCallback(
-    async (postId: string) => {
-      const result = await deleteTrashPostsAction({ postIds: [postId], expectedActorUserId });
-      if (!result.ok) {
-        handleActionError(result.error);
-        return;
-      }
-
-      removePostsFromAllCaches(result.data.deletedPostIds);
-      setSelectedTrashPostIds((current) => {
-        const next = new Set(current);
-        next.delete(postId);
-        return next;
-      });
-      toast("投稿を完全に削除しました");
+    (postId: string) => {
+      void deleteTrashPosts([postId]);
     },
-    [expectedActorUserId, handleActionError, removePostsFromAllCaches]
+    [deleteTrashPosts]
   );
 
   return (
@@ -1438,7 +1415,6 @@ export default function AuthedScreen({
           onSelectAllVisibleTrashPosts={handleSelectAllVisibleTrashPosts}
           onClearTrashPostSelection={handleClearTrashPostSelection}
           onRequestDeleteSelectedTrashPosts={handleRequestDeleteSelectedTrashPosts}
-          onRequestEmptyTrash={handleRequestEmptyTrash}
           onRestoreTrashPostStub={handleRestoreTrashPostStub}
           onPermanentDeleteTrashPostStub={handlePermanentDeleteTrashPost}
         />
@@ -1466,8 +1442,7 @@ export default function AuthedScreen({
         onConfirm={handleDiscardAndContinue}
       />
       <TrashDeleteDialog
-        open={deleteDialogMode !== null}
-        mode={deleteDialogMode}
+        open={isDeleteDialogOpen && canDeleteSelection}
         selectedCount={selectedTrashPostIds.size}
         submitting={isDeleteSubmitting}
         errorMessage={deleteDialogErrorMessage}

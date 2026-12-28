@@ -42,7 +42,4 @@ export const postRepository: PostRepository = {
   async deleteTrashPosts(input) {
     return resolvePostRepository().deleteTrashPosts(input);
   },
-  async emptyTrash() {
-    return resolvePostRepository().emptyTrash();
-  },
 };

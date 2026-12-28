@@ -1,7 +1,5 @@
 "use client";
 
-import * as React from "react";
-
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,7 +13,6 @@ import {
 
 type TrashDeleteDialogProps = {
   open: boolean;
-  mode: "selected" | "all" | null;
   selectedCount: number;
   submitting: boolean;
   errorMessage: string | null;
@@ -25,38 +22,35 @@ type TrashDeleteDialogProps = {
 
 export default function TrashDeleteDialog({
   open,
-  mode,
   selectedCount,
   submitting,
   errorMessage,
   onOpenChange,
   onConfirm,
 }: TrashDeleteDialogProps) {
-  const title = React.useMemo(() => {
-    if (mode === "selected") {
-      return `${selectedCount}件の投稿を完全に削除しますか?`;
-    }
-
-    return "ごみ箱内のすべての投稿を完全に削除しますか?";
-  }, [mode, selectedCount]);
-
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="z-70">
         <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription>{errorMessage ?? "この操作は取り消せません"}</AlertDialogDescription>
+          <AlertDialogTitle>{selectedCount}件の投稿を完全に削除しますか?</AlertDialogTitle>
+          <AlertDialogDescription>この操作は取り消せません。</AlertDialogDescription>
+          {errorMessage && (
+            <p role="alert" className="text-sm text-red-700 dark:text-red-400">
+              {errorMessage}
+            </p>
+          )}
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={submitting}>キャンセル</AlertDialogCancel>
           <AlertDialogAction
+            variant="destructive"
             disabled={submitting}
             onClick={(event) => {
               event.preventDefault();
               onConfirm();
             }}
           >
-            {submitting ? "削除中..." : "削除する"}
+            {submitting ? "削除中..." : "完全に削除する"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

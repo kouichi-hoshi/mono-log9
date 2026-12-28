@@ -15,7 +15,6 @@ import { randomUUID } from "node:crypto";
 import type {
   DeleteTrashPostsInput,
   DeleteTrashPostsResult,
-  EmptyTrashResult,
   FavoriteMutationResult,
   ListPostsInput,
   ListPostsResult,
@@ -305,16 +304,6 @@ export const stubPostRepository: PostRepository = {
     posts = posts.filter((post) => !deleteSet.has(post.id));
 
     return { deletedPostIds: normalizedPostIds };
-  },
-
-  async emptyTrash(): Promise<EmptyTrashResult> {
-    ensureDevelopmentOnly();
-
-    const beforeCount = posts.length;
-    posts = posts.filter((post) => typeof post.trashedAt === "undefined");
-    const deletedCount = beforeCount - posts.length;
-
-    return { deletedCount };
   },
 };
 

@@ -358,7 +358,6 @@ jest.mock("@/components/ui/popover", () => {
 jest.mock("@/app/actions/postActions", () => ({
   createPostAction: jest.fn(),
   deleteTrashPostsAction: jest.fn(),
-  emptyTrashAction: jest.fn(),
   listPostsAction: jest.fn(),
   moveToTrashAction: jest.fn(),
   restoreFromTrashAction: jest.fn(),
@@ -482,7 +481,6 @@ function getNavigationMock() {
 type PostActionsModule = {
   createPostAction: jest.Mock;
   deleteTrashPostsAction: jest.Mock;
-  emptyTrashAction: jest.Mock;
   listPostsAction: jest.Mock;
   moveToTrashAction: jest.Mock;
   restoreFromTrashAction: jest.Mock;
@@ -827,17 +825,6 @@ describe("AuthedScreen", () => {
         };
       }
     );
-
-    getPostActionsMock().emptyTrashAction.mockImplementation(async () => {
-      const beforeCount = mutablePosts.length;
-      mutablePosts = mutablePosts.filter((post) => typeof post.trashedAt === "undefined");
-      return {
-        ok: true,
-        data: {
-          deletedCount: beforeCount - mutablePosts.length,
-        },
-      };
-    });
   });
 
   it("replaces missing view query with view=memo on initial render", async () => {
@@ -1815,6 +1802,8 @@ describe("AuthedScreen", () => {
     const deleteButtons = await screen.findAllByRole("button", { name: "完全に削除" });
     await user.click(deleteButtons[0]);
 
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledTimes(1);
     await waitFor(() => {
       expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledWith({
         postIds: ["trash-001"],
@@ -2172,12 +2161,13 @@ describe("AuthedScreen", () => {
     renderAuthedScreen();
 
     await screen.findByRole("checkbox", { name: "trash-001を選択" });
-    expect(screen.getByRole("button", { name: "選択した投稿を削除" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "ごみ箱を空にする" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("checkbox", { name: "trash-001を選択" }));
 
     expect(screen.getByText("1件選択中")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "選択した投稿を削除" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeEnabled();
   });
 
   it("toggles all visible trash post selections", async () => {
@@ -2191,12 +2181,61 @@ describe("AuthedScreen", () => {
     await user.click(screen.getByRole("checkbox", { name: "表示中の投稿を選択" }));
 
     expect(screen.getByText("3件選択中")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "ごみ箱を空にする" })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "選択を解除" })).toBeInTheDocument();
 
     await user.click(screen.getByRole("checkbox", { name: "選択を解除" }));
 
     expect(screen.queryByText("3件選択中")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "ごみ箱を空にする" })).not.toBeInTheDocument();
     expect(screen.getByText("表示中の投稿を選択")).toBeInTheDocument();
+  });
+
+  it("deletes only previously selected IDs after loading more trash posts", async () => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const trash = mutablePosts.filter((post) => post.trashedAt);
+    getPostActionsMock().listPostsAction.mockResolvedValueOnce({
+      ok: true,
+      data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+    });
+
+    const originalObserver = global.IntersectionObserver;
+    const observe = jest.fn();
+    const observer = jest.fn((callback: IntersectionObserverCallback) => ({
+      observe: () => observe(callback),
+      disconnect: jest.fn(),
+      unobserve: jest.fn(),
+    }));
+    global.IntersectionObserver = observer as unknown as typeof IntersectionObserver;
+    try {
+      renderAuthedScreen();
+      await screen.findByRole("checkbox", { name: "trash-001を選択" });
+      await user.click(screen.getByRole("checkbox", { name: "表示中の投稿を選択" }));
+      expect(screen.getByText("2件選択中")).toBeInTheDocument();
+      await waitFor(() => expect(observe).toHaveBeenCalled());
+      const onIntersect = observe.mock.calls[observe.mock.calls.length - 1][0];
+      act(() => onIntersect([{ isIntersecting: true }]));
+
+      const extra = await screen.findByRole("checkbox", { name: "trash-003を選択" });
+      expect(extra).not.toBeChecked();
+      await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+      expect(screen.getByText("2件の投稿を完全に削除しますか?")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "完全に削除する" }));
+      expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledWith({
+        postIds: ["trash-001", "trash-002"],
+      });
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+      expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledTimes(1);
+      expect(screen.queryByRole("checkbox", { name: "trash-001を選択" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "trash-002を選択" })).not.toBeInTheDocument();
+      expect(screen.getByRole("checkbox", { name: "trash-003を選択" })).not.toBeChecked();
+      expect(screen.getByRole("button", { name: "選択した投稿を完全に削除" })).toBeDisabled();
+    } finally {
+      global.IntersectionObserver = originalObserver;
+    }
   });
 
   it("opens selected-delete confirmation dialog and deletes selected posts on confirm", async () => {
@@ -2208,12 +2247,12 @@ describe("AuthedScreen", () => {
     await screen.findByRole("checkbox", { name: "trash-001を選択" });
 
     await user.click(screen.getByRole("checkbox", { name: "trash-001を選択" }));
-    await user.click(screen.getByRole("button", { name: "選択した投稿を削除" }));
+    await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
 
     expect(screen.getByText("1件の投稿を完全に削除しますか?")).toBeInTheDocument();
-    expect(screen.getByText("この操作は取り消せません")).toBeInTheDocument();
+    expect(screen.getByText("この操作は取り消せません。")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "削除する" }));
+    await user.click(screen.getByRole("button", { name: "完全に削除する" }));
 
     await waitFor(() => {
       expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledWith({
@@ -2239,16 +2278,17 @@ describe("AuthedScreen", () => {
 
     await screen.findByRole("checkbox", { name: "trash-001を選択" });
     await user.click(screen.getByRole("checkbox", { name: "trash-001を選択" }));
-    await user.click(screen.getByRole("button", { name: "選択した投稿を削除" }));
-    await user.click(screen.getByRole("button", { name: "削除する" }));
+    await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+    await user.click(screen.getByRole("button", { name: "完全に削除する" }));
 
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith("削除に失敗しました");
     });
     expect(screen.getByText("1件の投稿を完全に削除しますか?")).toBeInTheDocument();
-    expect(screen.getByText("削除に失敗しました")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("削除に失敗しました");
+    expect(screen.getByText("この操作は取り消せません。")).toBeVisible();
 
-    await user.click(screen.getByRole("button", { name: "削除する" }));
+    await user.click(screen.getByRole("button", { name: "完全に削除する" }));
     await waitFor(() => {
       expect(getPostActionsMock().deleteTrashPostsAction).toHaveBeenCalledTimes(2);
     });
@@ -2256,26 +2296,53 @@ describe("AuthedScreen", () => {
     expect(screen.queryByText("破棄候補メモ: 先週の打ち合わせメモ")).not.toBeInTheDocument();
   });
 
-  it("opens empty-trash confirmation dialog and clears trash on confirm", async () => {
+  it("closes the delete dialog when history navigation leaves trash", async () => {
     const user = userEvent.setup();
     getNavigationMock().__mockNavigation.setQuery("view=trash");
-
     renderAuthedScreen();
+    await user.click(await screen.findByRole("checkbox", { name: "trash-001を選択" }));
+    await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+    expect(screen.getByRole("alertdialog")).toBeVisible();
 
-    await screen.findByRole("checkbox", { name: "trash-001を選択" });
-
-    await user.click(screen.getByRole("button", { name: "ごみ箱を空にする" }));
-
-    expect(screen.getByText("ごみ箱内のすべての投稿を完全に削除しますか?")).toBeInTheDocument();
-    expect(screen.getByText("この操作は取り消せません")).toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "削除する" }));
-
-    await waitFor(() => {
-      expect(getPostActionsMock().emptyTrashAction).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      getNavigationMock().__mockNavigation.setQuery("view=memo");
     });
-    expect(toast).toHaveBeenCalledWith("投稿を完全に削除しました");
-    expect(screen.queryByRole("checkbox", { name: "trash-001を選択" })).not.toBeInTheDocument();
+
+    await screen.findByText("買い物メモ: 牛乳、パン、トマト");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(getPostActionsMock().deleteTrashPostsAction).not.toHaveBeenCalled();
+  });
+
+  it.each(["row", "bulk"])("refetches trash and restores controls when %s deletion rejects", async (kind) => {
+    const user = userEvent.setup();
+    getNavigationMock().__mockNavigation.setQuery("view=trash");
+    const { deleteTrashPostsAction, listPostsAction } = getPostActionsMock();
+    deleteTrashPostsAction.mockRejectedValueOnce(new Error("network disconnected"));
+    renderAuthedScreen();
+    const checkbox = await screen.findByRole("checkbox", { name: "trash-001を選択" });
+    const initialRequests = listPostsAction.mock.calls.length;
+    await user.click(checkbox);
+    if (kind === "bulk") {
+      await user.click(screen.getByRole("button", { name: "選択した投稿を完全に削除" }));
+      await user.click(screen.getByRole("button", { name: "完全に削除する" }));
+    } else {
+      const card = screen.getByTestId("trash-post-card-trash-001");
+      await user.click(within(card).getByRole("button", { name: "完全に削除" }));
+    }
+
+    await waitFor(() => expect(listPostsAction.mock.calls.length).toBeGreaterThan(initialRequests));
+    expect(listPostsAction).toHaveBeenLastCalledWith(expect.objectContaining({ view: "trash" }));
+    expect(toast.error).toHaveBeenCalledWith("削除結果を確認できませんでした。一覧を確認してください。");
+    expect(deleteTrashPostsAction).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    const row = await screen.findByRole("checkbox", { name: "trash-001を選択" });
+    expect(row).not.toBeChecked();
+    const bulk = screen.getByRole("button", { name: "選択した投稿を完全に削除" });
+    expect(bulk).toBeDisabled();
+    await user.click(row);
+    await user.click(bulk);
+    expect(screen.getByRole("button", { name: "完全に削除する" })).toBeEnabled();
   });
 
   it("resets trash selections when leaving and returning to trash view", async () => {
@@ -2335,14 +2402,14 @@ describe("AuthedScreen", () => {
     await user.type(input, "キャンセル確認");
     await user.click(within(memoCard).getByRole("button", { name: "キャンセル" }));
 
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "編集を続ける" }));
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(within(memoCard).getByLabelText("メモ本文")).toHaveValue("キャンセル確認");
 
     await user.click(within(memoCard).getByRole("button", { name: "キャンセル" }));
-    await user.click(screen.getByRole("button", { name: "破棄して続行" }));
+    await user.click(screen.getByRole("button", { name: "変更を破棄する" }));
     expect(within(memoCard).queryByRole("button", { name: "更新する" })).not.toBeInTheDocument();
   });
 
@@ -2376,7 +2443,7 @@ describe("AuthedScreen", () => {
     await user.click(within(savedCard).getByRole("button", { name: "キャンセル" }));
 
     expect(within(savedCard).queryByRole("button", { name: "更新する" })).not.toBeInTheDocument();
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
   });
 
   it("opens note edit modal and updates note", async () => {
@@ -2413,7 +2480,7 @@ describe("AuthedScreen", () => {
     await waitFor(() => {
       expect(screen.queryByLabelText("ノートタイトル")).not.toBeInTheDocument();
     });
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(getNavigationMock().__mockNavigation.getPushMock()).toHaveBeenLastCalledWith("/?view=note");
   });
 
@@ -2434,17 +2501,17 @@ describe("AuthedScreen", () => {
     await user.type(input, "変更したメモ");
 
     await user.click(screen.getByRole("button", { name: "ノート" }));
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
     expect(getNavigationMock().__mockNavigation.getPushMock()).not.toHaveBeenCalled();
     expect(screen.queryByRole("heading", { level: 2, name: "ノート" })).not.toBeInTheDocument();
     expect(input).toHaveValue("変更したメモ");
 
     await user.click(screen.getByRole("button", { name: "編集を続ける" }));
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(input).toHaveValue("変更したメモ");
 
     await user.click(screen.getByRole("button", { name: "ノート" }));
-    await user.click(screen.getByRole("button", { name: "破棄して続行" }));
+    await user.click(screen.getByRole("button", { name: "変更を破棄する" }));
 
     await waitFor(() => {
       expect(getNavigationMock().__mockNavigation.getPushMock()).toHaveBeenCalledWith("/?view=note");
@@ -2472,10 +2539,10 @@ describe("AuthedScreen", () => {
     await user.type(firstInput, "1件目を編集中");
 
     await user.click(within(secondMemoCard).getByRole("button", { name: "編集" }));
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
     expect(within(secondMemoCard).queryByRole("button", { name: "更新する" })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "破棄して続行" }));
+    await user.click(screen.getByRole("button", { name: "変更を破棄する" }));
 
     await waitFor(() => {
       expect(within(firstMemoCard).queryByRole("button", { name: "更新する" })).not.toBeInTheDocument();
@@ -2493,14 +2560,14 @@ describe("AuthedScreen", () => {
     await user.type(screen.getByLabelText("ノートタイトル"), "編集中ノート");
     await user.click(screen.getByRole("button", { name: "キャンセル" }));
 
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "編集を続ける" }));
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(screen.getByLabelText("ノートタイトル")).toHaveValue("編集中ノート");
 
     await user.click(screen.getByRole("button", { name: "キャンセル" }));
-    await user.click(screen.getByRole("button", { name: "破棄して続行" }));
+    await user.click(screen.getByRole("button", { name: "変更を破棄する" }));
 
     await waitFor(() => {
       expect(screen.queryByLabelText("ノートタイトル")).not.toBeInTheDocument();
@@ -2524,13 +2591,13 @@ describe("AuthedScreen", () => {
     await user.type(input, "お気に入り切替前の編集");
 
     await user.click(screen.getByRole("button", { name: "お気に入り", pressed: false }));
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
     expect(getNavigationMock().__mockNavigation.getPushMock()).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "お気に入り", pressed: false })).toBeInTheDocument();
     expect(input).toHaveValue("お気に入り切替前の編集");
 
     await user.click(screen.getByRole("button", { name: "編集を続ける" }));
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(input).toHaveValue("お気に入り切替前の編集");
   });
 
@@ -2551,16 +2618,16 @@ describe("AuthedScreen", () => {
     await user.type(input, "破棄してfavorite切替");
 
     await user.click(screen.getByRole("button", { name: "お気に入り", pressed: false }));
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "破棄して続行" }));
+    await user.click(screen.getByRole("button", { name: "変更を破棄する" }));
 
     await waitFor(() => {
       expect(getNavigationMock().__mockNavigation.getPushMock()).toHaveBeenCalledWith(
         "/?view=memo&favoriteMemo="
       );
     });
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(screen.getByLabelText("メモ本文")).toHaveValue("");
     expect(screen.getByRole("button", { name: "お気に入り", pressed: true })).toBeInTheDocument();
   });
@@ -2579,7 +2646,7 @@ describe("AuthedScreen", () => {
     await waitFor(() => {
       expect(screen.queryByLabelText("ノートタイトル")).not.toBeInTheDocument();
     });
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
   });
 
   it("shows discard confirmation on Escape when note is dirty", async () => {
@@ -2593,7 +2660,7 @@ describe("AuthedScreen", () => {
 
     await user.keyboard("{Escape}");
 
-    expect(screen.getByText("編集中の内容があります。破棄して続行しますか？")).toBeInTheDocument();
+    expect(screen.getByText("変更を破棄しますか？")).toBeInTheDocument();
   });
 
   it("closes note modal on Escape when note is clean", async () => {
@@ -2610,7 +2677,7 @@ describe("AuthedScreen", () => {
     await waitFor(() => {
       expect(screen.queryByLabelText("ノートタイトル")).not.toBeInTheDocument();
     });
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
   });
 
   it("pushes noteComposer query on open and removes it on clean close", async () => {
@@ -2843,7 +2910,7 @@ describe("AuthedScreen", () => {
 
     await user.click(within(savedCard).getByRole("button", { name: "編集" }));
 
-    expect(screen.queryByText("編集中の内容があります。破棄して続行しますか？")).not.toBeInTheDocument();
+    expect(screen.queryByText("変更を破棄しますか？")).not.toBeInTheDocument();
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByLabelText("ノートタイトル")).toHaveValue("保存後に再編集");

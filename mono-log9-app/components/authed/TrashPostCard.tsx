@@ -47,11 +47,16 @@ function TrashPostCard({
         </span>
       </div>
       <div className="whitespace-pre-wrap text-sm leading-relaxed">{body}</div>
-      <div className="mt-3 flex justify-end gap-2">
+      <div className="mt-3 flex justify-end gap-4">
         <Button type="button" variant="outline" size="sm" onClick={() => onRestore(post.id)}>
           復元
         </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => onPermanentDelete(post.id)}>
+        <Button
+          type="button"
+          variant="destructive-outline"
+          size="sm"
+          onClick={() => onPermanentDelete(post.id)}
+        >
           完全に削除
         </Button>
       </div>

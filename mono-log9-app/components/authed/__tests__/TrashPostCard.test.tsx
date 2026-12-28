@@ -61,8 +61,15 @@ describe("TrashPostCard", () => {
       />
     );
 
-    await user.click(screen.getByRole("button", { name: "復元" }));
-    await user.click(screen.getByRole("button", { name: "完全に削除" }));
+    const restore = screen.getByRole("button", { name: "復元" });
+    const remove = screen.getByRole("button", { name: "完全に削除" });
+    expect(restore).toHaveClass("border", "border-foreground/20", "bg-background");
+    expect(remove).toHaveClass("border", "border-red-700", "text-red-700", "bg-background");
+    expect(remove.parentElement).toBe(restore.parentElement);
+    expect(remove.parentElement).toHaveClass("gap-4");
+
+    await user.click(restore);
+    await user.click(remove);
 
     expect(onRestore).toHaveBeenCalledWith("trash-002");
     expect(onPermanentDelete).toHaveBeenCalledWith("trash-002");

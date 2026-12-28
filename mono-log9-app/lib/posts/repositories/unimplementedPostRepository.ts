@@ -13,5 +13,4 @@ export const unimplementedPostRepository: PostRepository = {
   moveToTrash: async () => notImplemented(),
   restoreFromTrash: async () => notImplemented(),
   deleteTrashPosts: async () => notImplemented(),
-  emptyTrash: async () => notImplemented(),
 };

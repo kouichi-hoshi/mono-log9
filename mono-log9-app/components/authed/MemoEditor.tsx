@@ -90,7 +90,6 @@ export default function MemoEditor({
         )}
         <Button
           type="button"
-          variant="outline"
           className="min-w-24 px-4"
           onClick={handleSave}
           disabled={isSaving}

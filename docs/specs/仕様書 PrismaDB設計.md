@@ -153,11 +153,11 @@ tags:
 - `deleteTrashPosts(postIds)` は all-or-nothing とする
   - 指定IDに1件でも「自分の `trashed` 投稿ではないID（不存在/他ユーザー/active状態）」が含まれる場合は `NOT_FOUND` を返し、削除は行わない
   - 全IDが自分の `trashed` 投稿である場合のみ削除を実行する
-- `emptyTrash()` は `authorId = ログインユーザー` かつ `status = trashed` の全件を削除する
+  - 個別削除は対象の1件、選択削除は選択したIDのみを指定する
 
 # 投稿APIエラー契約（項番29の正本）
 
-- 本節は投稿系 Server Action（`listPosts` / `createPost` / `updatePost` / `setFavorite` / `moveToTrash` / `restoreFromTrash` / `deleteTrashPosts` / `emptyTrash`）のエラー契約を定義する
+- 本節は投稿系 Server Action（`listPosts` / `createPost` / `updatePost` / `setFavorite` / `moveToTrash` / `restoreFromTrash` / `deleteTrashPosts`）のエラー契約を定義する
 - UIは本契約に従ってエラーハンドリングを行う
 
 | 条件 | ステータス | エラーコード | 補足 |

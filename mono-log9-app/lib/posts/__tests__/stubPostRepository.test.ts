@@ -293,16 +293,4 @@ describe("stubPostRepository", () => {
       })
     ).rejects.toMatchObject({ code: "NOT_FOUND" });
   });
-
-  it("empties trash and returns deleted count", async () => {
-    const result = await stubPostRepository.emptyTrash();
-    expect(result).toEqual({ deletedCount: 3 });
-
-    const trash = await stubPostRepository.listPosts({
-      view: "trash",
-      favoriteOnly: false,
-      limit: 20,
-    });
-    expect(trash.items).toHaveLength(0);
-  });
 });

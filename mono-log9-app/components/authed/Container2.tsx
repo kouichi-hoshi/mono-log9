@@ -41,7 +41,6 @@ export type Container2Props = {
   onSelectAllVisibleTrashPosts: () => void;
   onClearTrashPostSelection: () => void;
   onRequestDeleteSelectedTrashPosts: () => void;
-  onRequestEmptyTrash: () => void;
   onRestoreTrashPostStub: (postId: string) => void;
   onPermanentDeleteTrashPostStub: (postId: string) => void;
 };
@@ -74,7 +73,6 @@ function Container2({
   onSelectAllVisibleTrashPosts,
   onClearTrashPostSelection,
   onRequestDeleteSelectedTrashPosts,
-  onRequestEmptyTrash,
   onRestoreTrashPostStub,
   onPermanentDeleteTrashPostStub,
 }: Container2Props) {
@@ -115,7 +113,6 @@ function Container2({
           hasTrashPosts={trashPosts.length > 0}
           onToggleSelectAll={handleToggleSelectAll}
           onDeleteSelected={onRequestDeleteSelectedTrashPosts}
-          onEmptyTrash={onRequestEmptyTrash}
         />
       )}
 

@@ -15,7 +15,6 @@ describe("TrashBulkActions", () => {
         hasTrashPosts
         onToggleSelectAll={onToggleSelectAll}
         onDeleteSelected={jest.fn()}
-        onEmptyTrash={jest.fn()}
       />
     );
 
@@ -35,7 +34,6 @@ describe("TrashBulkActions", () => {
         hasTrashPosts
         onToggleSelectAll={jest.fn()}
         onDeleteSelected={jest.fn()}
-        onEmptyTrash={jest.fn()}
       />
     );
 
@@ -43,22 +41,29 @@ describe("TrashBulkActions", () => {
     expect(screen.getByText("2件選択中")).toBeInTheDocument();
   });
 
-  it("disables delete-selected button when no rows are selected", () => {
+  it.each([0, 1, 2])("allows deletion only for a nonempty selection (%i selected)", async (selectedCount) => {
+    const user = userEvent.setup();
+    const onDeleteSelected = jest.fn();
     render(
       <TrashBulkActions
-        hasSelection={false}
-        selectedCount={0}
+        hasSelection={selectedCount > 0}
+        selectedCount={selectedCount}
         hasTrashPosts
         onToggleSelectAll={jest.fn()}
-        onDeleteSelected={jest.fn()}
-        onEmptyTrash={jest.fn()}
+        onDeleteSelected={onDeleteSelected}
       />
     );
 
-    expect(screen.getByRole("button", { name: "選択した投稿を削除" })).toBeDisabled();
+    const button = screen.getByRole("button");
+    expect(button).toHaveAccessibleName("選択した投稿を完全に削除");
+    expect(button).toHaveClass("border", "border-red-700", "text-red-700", "bg-background");
+    if (selectedCount === 0) expect(button).toBeDisabled();
+    else expect(button).toBeEnabled();
+    await user.click(button);
+    expect(onDeleteSelected).toHaveBeenCalledTimes(selectedCount > 0 ? 1 : 0);
   });
 
-  it("disables empty-trash button when no trash posts are present", () => {
+  it("disables selection and deletion when no trash posts are present", () => {
     render(
       <TrashBulkActions
         hasSelection={false}
@@ -66,10 +71,11 @@ describe("TrashBulkActions", () => {
         hasTrashPosts={false}
         onToggleSelectAll={jest.fn()}
         onDeleteSelected={jest.fn()}
-        onEmptyTrash={jest.fn()}
       />
     );
 
-    expect(screen.getByRole("button", { name: "ごみ箱を空にする" })).toBeDisabled();
+    expect(screen.getByRole("checkbox")).toBeDisabled();
+    expect(screen.getByRole("button")).toHaveAccessibleName("選択した投稿を完全に削除");
+    expect(screen.getByRole("button")).toBeDisabled();
   });
 });

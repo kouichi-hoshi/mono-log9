@@ -40,6 +40,46 @@ describe("dbPostRepository", () => {
     jest.clearAllMocks();
   });
 
+  it("never deletes without IDs and scopes deletion to the actor's selected trash posts", async () => {
+    const postIds = ["550e8400-e29b-41d4-a716-446655440124"];
+    const deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+    const $transaction = jest.fn((run) => run({ post: { deleteMany } }));
+    (getPrismaClient as jest.Mock).mockResolvedValue({ $transaction });
+    const repository = createDbPostRepository({ actorUserId });
+
+    await expect(repository.deleteTrashPosts({ postIds: [] })).resolves.toEqual({ deletedPostIds: [] });
+    expect(deleteMany).not.toHaveBeenCalled();
+
+    expect($transaction).not.toHaveBeenCalled();
+    await expect(repository.deleteTrashPosts({ postIds: [...postIds, ...postIds] })).resolves.toEqual({
+      deletedPostIds: postIds,
+    });
+    expect(deleteMany).toHaveBeenCalledTimes(1);
+    expect(deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: postIds }, authorId: actorUserId, status: "trashed" },
+    });
+  });
+
+  it("aborts the transaction if fewer trash posts are deleted than requested", async () => {
+    const postIds = ["550e8400-e29b-41d4-a716-446655440124", "550e8400-e29b-41d4-a716-446655440125"];
+    const deleteMany = jest.fn().mockResolvedValue({ count: 1 });
+    const rollback = jest.fn();
+    const $transaction = jest.fn(async (run) => {
+      try {
+        return await run({ post: { deleteMany } });
+      } catch (error) {
+        rollback(error);
+        throw error;
+      }
+    });
+    (getPrismaClient as jest.Mock).mockResolvedValue({ $transaction });
+    const repository = createDbPostRepository({ actorUserId });
+
+    await expect(repository.deleteTrashPosts({ postIds })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    expect(deleteMany).toHaveBeenCalledTimes(1);
+    expect(rollback).toHaveBeenCalledWith(expect.objectContaining({ code: "NOT_FOUND" }));
+  });
+
   it("returns INVALID_CURSOR for legacy cursor", async () => {
     const findFirst = jest.fn();
     const findMany = jest.fn();

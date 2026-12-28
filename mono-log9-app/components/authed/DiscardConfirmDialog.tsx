@@ -26,14 +26,14 @@ export default function DiscardConfirmDialog({
     <AlertDialog open={open} onOpenChange={onOpenChange}>
       <AlertDialogContent className="z-70">
         <AlertDialogHeader>
-          <AlertDialogTitle>編集中の内容があります。破棄して続行しますか？</AlertDialogTitle>
-          <AlertDialogDescription className="sr-only">
-            編集中の内容を破棄して続行するか確認します
-          </AlertDialogDescription>
+          <AlertDialogTitle>変更を破棄しますか？</AlertDialogTitle>
+          <AlertDialogDescription>保存していない変更は失われます。</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>編集を続ける</AlertDialogCancel>
-          <AlertDialogAction onClick={onConfirm}>破棄して続行</AlertDialogAction>
+          <AlertDialogCancel variant="default">編集を続ける</AlertDialogCancel>
+          <AlertDialogAction variant="destructive-outline" onClick={onConfirm}>
+            変更を破棄する
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

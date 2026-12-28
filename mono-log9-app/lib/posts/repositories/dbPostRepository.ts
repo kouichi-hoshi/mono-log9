@@ -15,7 +15,6 @@ import {
 import type {
   DeleteTrashPostsInput,
   DeleteTrashPostsResult,
-  EmptyTrashResult,
   FavoriteMutationResult,
   ListPostsInput,
   ListPostsResult,
@@ -613,63 +612,37 @@ export function createDbPostRepository({ actorUserId }: CreateDbPostRepositoryIn
     },
 
     async deleteTrashPosts(input: DeleteTrashPostsInput): Promise<DeleteTrashPostsResult> {
-      const prisma = (await getPrismaClient()) as {
-        post: {
-          findMany: (args: Record<string, unknown>) => Promise<Array<{ id: string }>>;
-          deleteMany: (args: Record<string, unknown>) => Promise<{ count: number }>;
-        };
-      };
       const postIds = normalizeDeletePostIds(input);
       if (postIds.length === 0) {
         return { deletedPostIds: [] };
       }
 
-      const existing = await runPrisma(() =>
-        prisma.post.findMany({
-          where: {
-            id: { in: postIds },
-            authorId: actorUserId,
-            status: "trashed",
-          },
-          select: { id: true },
-        })
-      );
-      if (existing.length !== postIds.length) {
-        throw new PostRepositoryError("NOT_FOUND", NOT_FOUND_MESSAGE);
-      }
+      type DeleteTransaction = {
+        post: {
+          deleteMany: (args: Record<string, unknown>) => Promise<{ count: number }>;
+        };
+      };
+      const prisma = (await getPrismaClient()) as {
+        $transaction: (run: (tx: DeleteTransaction) => Promise<void>) => Promise<void>;
+      };
 
       await runPrisma(() =>
-        prisma.post.deleteMany({
-          where: {
-            id: { in: postIds },
-            authorId: actorUserId,
-            status: "trashed",
-          },
+        prisma.$transaction(async (tx) => {
+          const { count } = await tx.post.deleteMany({
+            where: {
+              id: { in: postIds },
+              authorId: actorUserId,
+              status: "trashed",
+            },
+          });
+          if (count !== postIds.length) {
+            throw new PostRepositoryError("NOT_FOUND", NOT_FOUND_MESSAGE);
+          }
         })
       );
 
       return {
         deletedPostIds: postIds,
-      };
-    },
-
-    async emptyTrash(): Promise<EmptyTrashResult> {
-      const prisma = (await getPrismaClient()) as {
-        post: {
-          deleteMany: (args: Record<string, unknown>) => Promise<{ count: number }>;
-        };
-      };
-      const result = await runPrisma(() =>
-        prisma.post.deleteMany({
-          where: {
-            authorId: actorUserId,
-            status: "trashed",
-          },
-        })
-      );
-
-      return {
-        deletedCount: result.count,
       };
     },
   };

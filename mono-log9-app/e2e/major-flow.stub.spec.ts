@@ -77,8 +77,8 @@ test("major flow (stub): login -> create/edit -> favorite -> trash -> restore ->
     .first();
   await expect(trashedMemoCardFinal).toBeVisible();
   await trashedMemoCardFinal.getByRole("checkbox").click();
-  await page.getByRole("button", { name: "選択した投稿を削除" }).click();
+  await page.getByRole("button", { name: "選択した投稿を完全に削除" }).click();
   await expect(page.getByText("1件の投稿を完全に削除しますか?")).toBeVisible();
-  await page.getByRole("button", { name: "削除する" }).click();
+  await page.getByRole("button", { name: "完全に削除する" }).click();
   await expect(page.getByText(memoBody)).toHaveCount(0);
 });

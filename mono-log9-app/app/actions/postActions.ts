@@ -20,9 +20,7 @@ import type {
   CreatePostInput,
   DeleteTrashPostsInput,
   DeleteTrashPostsResult,
-  EmptyTrashResult,
   FavoriteMutationResult,
-  ActorGuardInput,
   ListPostsInput,
   ListPostsResult,
   MoveToTrashInput,
@@ -492,24 +490,6 @@ export async function deleteTrashPostsAction(
       expectedActorUserId: input.expectedActorUserId,
     });
     const data = await repository.deleteTrashPosts(input);
-    return { ok: true, data };
-  } catch (error) {
-    return toErrorResult(error);
-  }
-}
-
-export async function emptyTrashAction(
-  input: ActorGuardInput = {}
-): Promise<ActionResult<EmptyTrashResult>> {
-  try {
-    const resolved = await resolveRepositoryForActionWithMetrics();
-    const repository = resolved.repository;
-    assertExpectedActorForAction({
-      repositoryMode: resolved.repositoryMode,
-      resolvedActorUserId: resolved.actorUserId,
-      expectedActorUserId: input.expectedActorUserId,
-    });
-    const data = await repository.emptyTrash();
     return { ok: true, data };
   } catch (error) {
     return toErrorResult(error);
