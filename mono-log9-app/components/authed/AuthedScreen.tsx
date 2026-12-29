@@ -1,6 +1,6 @@
 "use client";
 
-import type { QueryKey } from "@tanstack/react-query";
+import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
@@ -120,6 +120,19 @@ function markCursorForRefresh(data: PostsInfiniteData): PostsInfiniteData {
       { items: lastPage.items, hasNext: false, nextCursor: null, needsCursorRefresh: true },
     ],
   };
+}
+
+// 追加読み込みは開始時点の一覧に次ページを足して書き戻すため、途中で更新した内容が消える。
+// 進行中なら中止し、更新後の一覧を基準に同じ続きを読み込み直す。
+// 未取得の投稿への操作も古い応答に含まれ得るため、表示中の投稿が変わったかどうかは問わない。
+function restartNextPageFetch(queryClient: QueryClient, key: QueryKey) {
+  const query = queryClient.getQueryCache().find({ queryKey: key, exact: true });
+  const fetchMeta = query?.state.fetchMeta;
+  if (!query || query.state.fetchStatus === "idle" || fetchMeta?.fetchMore?.direction !== "forward") {
+    return;
+  }
+  // 失敗は一覧の取得エラーとして表示するため、ここでは扱わない。
+  query.fetch(undefined, { cancelRefetch: true, meta: fetchMeta }).catch(() => {});
 }
 
 function formatNowDate(): string {
@@ -585,6 +598,8 @@ export default function AuthedScreen({
         // 一覧から外れた末尾を起点にせず、先頭から取得済みページ数分のカーソルを再構築する。
         // 進行中の取得は invalidateQueries がキャンセルする。
         void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "all" });
+      } else if (updated) {
+        restartNextPageFetch(queryClient, key);
       }
       return updated;
     },

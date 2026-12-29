@@ -154,3 +154,43 @@ test("読み込み済みの末尾をごみ箱へ移しても続きを読み込�
   expect(new Set(ids).size).toBe(ids.length);
   expect(ids.length).toBeGreaterThan(10);
 });
+
+test("ごみ箱への移動が終わる前に続きを読み込んでも投稿が再表示されない", async ({ page }) => {
+  await openMemoList(page);
+  // 共有のスタブ投稿を減らさないよう、このテストで作ったメモを移動する。
+  const content = `e2e-pagination-trash-${Date.now()}`;
+  await saveMemo(page, content);
+  const first = cards(page).filter({ hasText: content });
+  const firstId = await first.getAttribute("data-testid");
+  const postId = firstId!.replace("post-card-", "");
+
+  // 応答を遅らせ、移動の完了より先に追加読み込みが始まる状態を作る。
+  let releaseTrash = () => {};
+  const trashHeld = new Promise<void>((resolve) => {
+    releaseTrash = resolve;
+  });
+  let isTrashRequested = false;
+  await page.route("**/*", async (route) => {
+    const request = route.request();
+    if (request.method() === "POST" && request.postData()?.includes(`"postId":"${postId}"`)) {
+      isTrashRequested = true;
+      const response = await route.fetch();
+      await trashHeld;
+      await route.fulfill({ response });
+      return;
+    }
+    await route.continue();
+  });
+
+  await first.getByRole("button", { name: "削除" }).click();
+  await expect.poll(() => isTrashRequested).toBe(true);
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(page.getByText("追加読み込み中")).toBeVisible();
+  releaseTrash();
+  await expect(page.getByTestId(firstId!)).toHaveCount(0);
+
+  await expect.poll(() => cards(page).count()).toBeGreaterThan(9);
+  const ids = await loadToEnd(page);
+  expect(ids).not.toContain(firstId);
+  expect(new Set(ids).size).toBe(ids.length);
+});

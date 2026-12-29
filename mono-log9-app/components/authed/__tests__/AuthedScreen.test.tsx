@@ -3664,5 +3664,179 @@ describe("AuthedScreen", () => {
       await screen.findByTestId("trash-post-card-trash-003");
       expect(screen.getAllByTestId(/^trash-post-card-/)).toHaveLength(1);
     });
+
+    describe("while the next page is loading", () => {
+      // 2ページ目の応答を、読み込み開始時点の内容のまま保留する。
+      async function startLoadingNextPage() {
+        const { listPostsAction } = getPostActionsMock();
+        const callCount = listPostsAction.mock.calls.length;
+        const release = holdNextListResponse();
+        await observer.triggerLoadMore();
+        await waitFor(() => expect(listPostsAction).toHaveBeenCalledTimes(callCount + 1));
+        return release;
+      }
+
+      function getRequestedCursors() {
+        return getPostActionsMock().listPostsAction.mock.calls.map(([input]) => input.cursor);
+      }
+
+      it.each(["memo", "note"] as const)("keeps a trashed %s hidden and loads the rest", async (mode) => {
+        const user = userEvent.setup();
+        seedPosts(mode);
+        getNavigationMock().__mockNavigation.setQuery(`view=${mode}`);
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+
+        await user.click(getCard("post-201").getByRole("button", { name: "削除" }));
+        await waitFor(() => expect(screen.queryByTestId("post-card-post-201")).not.toBeInTheDocument());
+        await releaseStaleResponse();
+
+        // スクロールし直さなくても続きが表示される。
+        await screen.findByTestId("post-card-post-212");
+        expect(getRenderedPostIds(container)).toEqual(idsFrom(202, 212));
+        expect(getRequestedCursors()).toEqual([undefined, "post-210", "post-210"]);
+      });
+
+      it("reloads from the start when the last loaded memo is trashed", async () => {
+        const user = userEvent.setup();
+        seedPosts("memo");
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+
+        await user.click(getCard("post-210").getByRole("button", { name: "削除" }));
+        await screen.findByTestId("post-card-post-211");
+        await releaseStaleResponse();
+        await observer.triggerLoadMore();
+        await screen.findByTestId("post-card-post-212");
+
+        expect(getRenderedPostIds(container)).toEqual([...idsFrom(201, 209), "post-211", "post-212"]);
+        expect(getRequestedCursors()).toEqual([undefined, "post-210", undefined, "post-211"]);
+      });
+
+      it("keeps an unfavorited memo hidden in the favorite list", async () => {
+        const user = userEvent.setup();
+        seedPosts("memo", true);
+        getNavigationMock().__mockNavigation.setQuery("view=memo&favoriteMemo");
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+
+        await user.click(getCard("post-201").getByRole("button", { name: "お気に入り" }));
+        await waitFor(() => expect(screen.queryByTestId("post-card-post-201")).not.toBeInTheDocument());
+        await releaseStaleResponse();
+
+        await screen.findByTestId("post-card-post-212");
+        expect(getRenderedPostIds(container)).toEqual(idsFrom(202, 212));
+      });
+
+      it("keeps a saved memo", async () => {
+        const user = userEvent.setup();
+        seedPosts("memo");
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+
+        await user.type(screen.getByLabelText("メモ本文"), "読み込み中のメモ");
+        await user.click(screen.getByRole("button", { name: "保存する" }));
+        await screen.findByTestId("post-card-post-213");
+        await releaseStaleResponse();
+
+        await screen.findByTestId("post-card-post-212");
+        expect(getRenderedPostIds(container)).toEqual(["post-213", ...idsFrom(201, 212)]);
+      });
+
+      it("keeps an edited memo", async () => {
+        const user = userEvent.setup();
+        seedPosts("memo");
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+        // 既定のモックは取得済みの投稿も書き換えるため、別のオブジェクトを返す。
+        getPostActionsMock().updatePostAction.mockResolvedValueOnce({
+          ok: true,
+          data: {
+            ...mutablePosts[0],
+            content: createDocFromPlainText("編集後のメモ"),
+            contentText: "編集後のメモ",
+          },
+        });
+
+        await user.click(getCard("post-201").getByRole("button", { name: "編集" }));
+        const input = screen.getByDisplayValue("投稿1");
+        await user.clear(input);
+        await user.type(input, "編集後のメモ");
+        await user.click(screen.getByRole("button", { name: "更新する" }));
+        await screen.findByText("編集後のメモ");
+        await releaseStaleResponse();
+
+        await screen.findByTestId("post-card-post-212");
+        expect(getCard("post-201").getByText("編集後のメモ")).toBeInTheDocument();
+        expect(getRenderedPostIds(container)).toEqual(idsFrom(201, 212));
+      });
+
+      it.each(["完全に削除", "復元"])("keeps a trash post hidden after %s", async (name) => {
+        const user = userEvent.setup();
+        getNavigationMock().__mockNavigation.setQuery("view=trash");
+        const trash = mutablePosts.filter((post) => post.trashedAt);
+        getPostActionsMock().listPostsAction.mockResolvedValueOnce({
+          ok: true,
+          data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+        });
+        renderAuthedScreen();
+        const first = await screen.findByTestId("trash-post-card-trash-001");
+        const releaseStaleResponse = await startLoadingNextPage();
+
+        await user.click(within(first).getByRole("button", { name }));
+        await waitFor(() => expect(first).not.toBeInTheDocument());
+        await releaseStaleResponse();
+
+        await screen.findByTestId("trash-post-card-trash-003");
+        const ids = screen.getAllByTestId(/^trash-post-card-/).map((card) => card.dataset.testid);
+        expect(ids).toEqual(["trash-post-card-trash-002", "trash-post-card-trash-003"]);
+      });
+
+      it("does not show a not-yet-loaded memo trashed from the favorite list", async () => {
+        const user = userEvent.setup();
+        seedPosts("memo");
+        mutablePosts.find((post) => post.id === "post-211")!.favorite = true;
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+
+        await user.click(screen.getByTestId("favorite-filter-toggle"));
+        await waitFor(() => expect(getRenderedPostIds(container)).toEqual(["post-211"]));
+        await user.click(getCard("post-211").getByRole("button", { name: "削除" }));
+        await waitFor(() => expect(screen.queryByTestId("post-card-post-211")).not.toBeInTheDocument());
+        await user.click(screen.getByTestId("favorite-filter-toggle"));
+        await screen.findByTestId("post-card-post-210");
+        await releaseStaleResponse();
+
+        await screen.findByTestId("post-card-post-212");
+        expect(getRenderedPostIds(container)).toEqual([...idsFrom(201, 210), "post-212"]);
+      });
+
+      it("keeps the change and offers retry when loading the rest fails", async () => {
+        const user = userEvent.setup();
+        seedPosts("memo");
+        const { container } = renderAuthedScreen();
+        await screen.findByTestId("post-card-post-210");
+        const releaseStaleResponse = await startLoadingNextPage();
+        getPostActionsMock().listPostsAction.mockResolvedValueOnce({
+          ok: false,
+          error: { code: "INTERNAL_ERROR", message: "続きの取得に失敗しました" },
+        });
+
+        await user.click(getCard("post-201").getByRole("button", { name: "削除" }));
+        const retry = await screen.findByRole("button", { name: "追加取得を再試行" });
+        await releaseStaleResponse();
+        expect(getRenderedPostIds(container)).toEqual(idsFrom(202, 210));
+        await user.click(retry);
+        await screen.findByTestId("post-card-post-212");
+
+        expect(getRenderedPostIds(container)).toEqual(idsFrom(202, 212));
+      });
+    });
   });
 });
