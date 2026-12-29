@@ -3559,5 +3559,110 @@ describe("AuthedScreen", () => {
       expect(listPostsAction.mock.calls[2][0].cursor).toBeUndefined();
       expect(screen.queryByRole("button", { name: "追加取得を再試行" })).not.toBeInTheDocument();
     });
+
+    // 次の一覧取得を、呼び出し時点の内容のまま保留する。
+    function holdNextListResponse() {
+      const { listPostsAction } = getPostActionsMock();
+      const respond = listPostsAction.getMockImplementation()!;
+      let release = () => {};
+      listPostsAction.mockImplementationOnce(async (input: ListPostsInput) => {
+        const response = await respond(input);
+        const staleResponse = { ...response, data: { ...response.data, items: clonePosts(response.data.items) } };
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return staleResponse;
+      });
+      return async () => {
+        await act(async () => {
+          release();
+          // 応答の反映と再描画を待つ。
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        });
+      };
+    }
+
+    it("keeps both memos hidden when another is trashed during the reload", async () => {
+      const user = userEvent.setup();
+      seedPosts("memo");
+      const { container } = renderAuthedScreen();
+      await screen.findByTestId("post-card-post-210");
+      const releaseStaleResponse = holdNextListResponse();
+
+      await user.click(getCard("post-210").getByRole("button", { name: "削除" }));
+      await waitFor(() => expect(getPostActionsMock().listPostsAction).toHaveBeenCalledTimes(2));
+      await user.click(getCard("post-201").getByRole("button", { name: "削除" }));
+      await waitFor(() => expect(screen.queryByTestId("post-card-post-201")).not.toBeInTheDocument());
+      await releaseStaleResponse();
+
+      expect(screen.queryByTestId("post-card-post-201")).not.toBeInTheDocument();
+      await screen.findByTestId("post-card-post-212");
+      expect(getRenderedPostIds(container)).toEqual([...idsFrom(202, 209), "post-211", "post-212"]);
+    });
+
+    it("keeps a memo saved during the reload", async () => {
+      const user = userEvent.setup();
+      seedPosts("memo");
+      const { container } = renderAuthedScreen();
+      await screen.findByTestId("post-card-post-210");
+      const releaseStaleResponse = holdNextListResponse();
+
+      await user.click(getCard("post-210").getByRole("button", { name: "削除" }));
+      await waitFor(() => expect(getPostActionsMock().listPostsAction).toHaveBeenCalledTimes(2));
+      await user.type(screen.getByLabelText("メモ本文"), "再取得中のメモ");
+      await user.click(screen.getByRole("button", { name: "保存する" }));
+      await screen.findByTestId("post-card-post-213");
+      await releaseStaleResponse();
+
+      expect(screen.getByTestId("post-card-post-213")).toBeInTheDocument();
+      await observer.triggerLoadMore();
+      await screen.findByTestId("post-card-post-212");
+      expect(getRenderedPostIds(container)).toEqual([
+        "post-213", ...idsFrom(201, 209), "post-211", "post-212",
+      ]);
+    });
+
+    it("keeps both memos hidden when another is unfavorited during the favorite list reload", async () => {
+      const user = userEvent.setup();
+      seedPosts("memo", true);
+      getNavigationMock().__mockNavigation.setQuery("view=memo&favoriteMemo");
+      const { container } = renderAuthedScreen();
+      await screen.findByTestId("post-card-post-210");
+      const releaseStaleResponse = holdNextListResponse();
+
+      await user.click(getCard("post-210").getByRole("button", { name: "お気に入り" }));
+      await waitFor(() => expect(getPostActionsMock().listPostsAction).toHaveBeenCalledTimes(2));
+      await user.click(getCard("post-201").getByRole("button", { name: "お気に入り" }));
+      await waitFor(() => expect(screen.queryByTestId("post-card-post-201")).not.toBeInTheDocument());
+      await releaseStaleResponse();
+
+      expect(screen.queryByTestId("post-card-post-201")).not.toBeInTheDocument();
+      await screen.findByTestId("post-card-post-212");
+      expect(getRenderedPostIds(container)).toEqual([...idsFrom(202, 209), "post-211", "post-212"]);
+    });
+
+    it("keeps both trash posts hidden when another is deleted during the reload", async () => {
+      const user = userEvent.setup();
+      getNavigationMock().__mockNavigation.setQuery("view=trash");
+      const trash = mutablePosts.filter((post) => post.trashedAt);
+      getPostActionsMock().listPostsAction.mockResolvedValueOnce({
+        ok: true,
+        data: { items: trash.slice(0, 2), hasNext: true, nextCursor: "trash-002" },
+      });
+      renderAuthedScreen();
+      const last = await screen.findByTestId("trash-post-card-trash-002");
+      const releaseStaleResponse = holdNextListResponse();
+
+      await user.click(within(last).getByRole("button", { name: "完全に削除" }));
+      await waitFor(() => expect(getPostActionsMock().listPostsAction).toHaveBeenCalledTimes(2));
+      const first = screen.getByTestId("trash-post-card-trash-001");
+      await user.click(within(first).getByRole("button", { name: "完全に削除" }));
+      await waitFor(() => expect(first).not.toBeInTheDocument());
+      await releaseStaleResponse();
+
+      expect(screen.queryByTestId("trash-post-card-trash-001")).not.toBeInTheDocument();
+      await screen.findByTestId("trash-post-card-trash-003");
+      expect(screen.getAllByTestId(/^trash-post-card-/)).toHaveLength(1);
+    });
   });
 });

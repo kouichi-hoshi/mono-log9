@@ -552,25 +552,6 @@ export default function AuthedScreen({
     nextPageErrorMessage,
   ]);
 
-  const updateCurrentQueryItems = React.useCallback(
-    (updater: (items: PostRecord[]) => PostRecord[]) => {
-      let updated = false;
-
-      queryClient.setQueryData<PostsInfiniteData>(queryKey, (current) => {
-        if (!current) {
-          return current;
-        }
-
-        updated = true;
-        const nextItems = updater(flattenInfiniteItems(current));
-        return rebuildInfiniteData(current, nextItems);
-      });
-
-      return updated;
-    },
-    [queryClient, queryKey]
-  );
-
   const updateCachedPostList = React.useCallback(
     (key: QueryKey, updater: (items: PostRecord[]) => PostRecord[]) => {
       let updated = false;
@@ -582,24 +563,37 @@ export default function AuthedScreen({
         }
 
         updated = true;
-        const nextItems = updater(flattenInfiniteItems(current));
+        const items = flattenInfiniteItems(current);
+        const nextItems = updater(items);
         const nextData = rebuildInfiniteData(current, nextItems);
         const lastPage = nextData.pages.at(-1);
-        needsRefresh = Boolean(
+        const isAnchorRemoved = Boolean(
           lastPage?.nextCursor &&
             lastPage.cursorAnchorId &&
             !nextItems.some((item) => item.id === lastPage.cursorAnchorId)
         );
+        // 再取得中にさらに変わった場合、進行中の古い応答で今回の変更が上書きされるため取得し直す。
+        const isChangedDuringRefresh =
+          Boolean(lastPage?.needsCursorRefresh) &&
+          queryClient.getQueryState(key)?.fetchStatus === "fetching" &&
+          (nextItems.length !== items.length || nextItems.some((item, index) => item !== items[index]));
+        needsRefresh = isAnchorRemoved || isChangedDuringRefresh;
         return needsRefresh ? markCursorForRefresh(nextData) : nextData;
       });
 
       if (needsRefresh) {
         // 一覧から外れた末尾を起点にせず、先頭から取得済みページ数分のカーソルを再構築する。
+        // 進行中の取得は invalidateQueries がキャンセルする。
         void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "all" });
       }
       return updated;
     },
     [queryClient]
+  );
+
+  const updateCurrentQueryItems = React.useCallback(
+    (updater: (items: PostRecord[]) => PostRecord[]) => updateCachedPostList(queryKey, updater),
+    [queryKey, updateCachedPostList]
   );
 
   const updateAllCachedPostLists = React.useCallback(
