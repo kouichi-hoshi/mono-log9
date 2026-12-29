@@ -2,7 +2,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import type { ListPostsResult, PostRecord } from "@/lib/posts/types";
 
 export type PostsPage = ListPostsResult & {
-  // ごみ箱の取得時に記録する。キャッシュ更新後の表示順からは推測しない。
+  // 次ページがある一覧の取得時に記録する。キャッシュ更新後の表示順からは推測しない。
   cursorAnchorId?: string;
   needsCursorRefresh?: boolean;
 };

@@ -372,14 +372,16 @@ export default function AuthedScreen({
   const initialErrorMessage =
     !listQuery.data && listQuery.isError ? toErrorMessage(listQuery.error) : null;
   // setQueryData で取得エラーがクリアされても、カーソルが再構築されるまで再試行を残す。
-  const hasListRefreshError = isTrashView && !listQuery.isFetching &&
-    (listQuery.isRefetchError || Boolean(listQuery.data?.pages.at(-1)?.needsCursorRefresh));
+  const needsCursorRefresh = Boolean(listQuery.data?.pages.at(-1)?.needsCursorRefresh);
+  const hasListRefreshError =
+    !listQuery.isFetching && (needsCursorRefresh || (isTrashView && listQuery.isRefetchError));
   const nextPageErrorMessage =
     listQuery.data && (listQuery.isFetchNextPageError || hasListRefreshError)
       ? toErrorMessage(listQuery.error) ?? "一覧の再取得に失敗しました。"
       : null;
   const isInitialLoading = !listQuery.data && (listQuery.isLoading || listQuery.isFetching);
-  const isNextPageLoading = listQuery.isFetchingNextPage || (isTrashView && listQuery.isRefetching);
+  const isNextPageLoading =
+    listQuery.isFetchingNextPage || ((isTrashView || needsCursorRefresh) && listQuery.isRefetching);
   const scrollStorageKey = React.useMemo(() => getScrollStorageKey(listCondition), [listCondition]);
   const { isRestoringScroll, saveCurrentScroll: saveCurrentScrollFromHook } =
     usePostsScrollRestoration({
@@ -550,23 +552,48 @@ export default function AuthedScreen({
     nextPageErrorMessage,
   ]);
 
-  const updateCurrentQueryItems = React.useCallback(
-    (updater: (items: PostRecord[]) => PostRecord[]) => {
+  const updateCachedPostList = React.useCallback(
+    (key: QueryKey, updater: (items: PostRecord[]) => PostRecord[]) => {
       let updated = false;
+      let needsRefresh = false;
 
-      queryClient.setQueryData<PostsInfiniteData>(queryKey, (current) => {
+      queryClient.setQueryData<PostsInfiniteData>(key, (current) => {
         if (!current) {
           return current;
         }
 
         updated = true;
-        const nextItems = updater(flattenInfiniteItems(current));
-        return rebuildInfiniteData(current, nextItems);
+        const items = flattenInfiniteItems(current);
+        const nextItems = updater(items);
+        const nextData = rebuildInfiniteData(current, nextItems);
+        const lastPage = nextData.pages.at(-1);
+        const isAnchorRemoved = Boolean(
+          lastPage?.nextCursor &&
+            lastPage.cursorAnchorId &&
+            !nextItems.some((item) => item.id === lastPage.cursorAnchorId)
+        );
+        // 再取得中にさらに変わった場合、進行中の古い応答で今回の変更が上書きされるため取得し直す。
+        const isChangedDuringRefresh =
+          Boolean(lastPage?.needsCursorRefresh) &&
+          queryClient.getQueryState(key)?.fetchStatus === "fetching" &&
+          (nextItems.length !== items.length || nextItems.some((item, index) => item !== items[index]));
+        needsRefresh = isAnchorRemoved || isChangedDuringRefresh;
+        return needsRefresh ? markCursorForRefresh(nextData) : nextData;
       });
 
+      if (needsRefresh) {
+        // 一覧から外れた末尾を起点にせず、先頭から取得済みページ数分のカーソルを再構築する。
+        // 進行中の取得は invalidateQueries がキャンセルする。
+        void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "all" });
+      }
       return updated;
     },
-    [queryClient, queryKey]
+    [queryClient]
+  );
+
+  const updateCurrentQueryItems = React.useCallback(
+    (updater: (items: PostRecord[]) => PostRecord[]) => updateCachedPostList(queryKey, updater),
+    [queryKey, updateCachedPostList]
   );
 
   const updateAllCachedPostLists = React.useCallback(
@@ -574,38 +601,16 @@ export default function AuthedScreen({
       let updatedCount = 0;
 
       const entries = queryClient.getQueriesData<PostsInfiniteData>({ queryKey: ["posts"] });
-      for (const [key, data] of entries) {
-        if (!data) {
-          continue;
-        }
-
+      for (const [key] of entries) {
         const condition = parsePostsListConditionFromQueryKey(key);
-        if (!condition) {
-          continue;
+        if (condition && updateCachedPostList(key, (items) => updater(condition, items))) {
+          updatedCount += 1;
         }
-
-        const items = flattenInfiniteItems(data);
-        const nextItems = updater(condition, items);
-        const nextData = rebuildInfiniteData(data, nextItems);
-        const lastPage = nextData.pages.at(-1);
-        if (
-          condition.view === "trash" &&
-          lastPage?.nextCursor &&
-          lastPage.cursorAnchorId &&
-          !nextItems.some((item) => item.id === lastPage.cursorAnchorId)
-        ) {
-          // 削除・復元した末尾を起点にせず、先頭から取得済みページ数分のカーソルを再構築する。
-          queryClient.setQueryData(key, markCursorForRefresh(nextData));
-          void queryClient.invalidateQueries({ queryKey: key, exact: true, refetchType: "all" });
-        } else {
-          queryClient.setQueryData(key, nextData);
-        }
-        updatedCount += 1;
       }
 
       return updatedCount;
     },
-    [queryClient]
+    [queryClient, updateCachedPostList]
   );
 
   const getFavoriteModeConditions = React.useCallback(
@@ -926,22 +931,13 @@ export default function AuthedScreen({
       let syncedCount = 0;
 
       for (const condition of targetConditions) {
-        const targetQueryKey = postsListQueryKey(condition);
-        queryClient.setQueryData<PostsInfiniteData>(targetQueryKey, (current) => {
-          if (!current) {
-            return current;
-          }
-
+        if (
+          updateCachedPostList(postsListQueryKey(condition), (items) =>
+            applyFavoriteMutation({ condition, items }, updated)
+          )
+        ) {
           syncedCount += 1;
-          const nextItems = applyFavoriteMutation(
-            {
-              condition,
-              items: flattenInfiniteItems(current),
-            },
-            updated
-          );
-          return rebuildInfiniteData(current, nextItems);
-        });
+        }
       }
 
       if (syncedCount > 0) {
@@ -950,7 +946,7 @@ export default function AuthedScreen({
 
       invalidateFavoriteModeCaches(updated.mode);
     },
-    [getFavoriteModeConditions, invalidateFavoriteModeCaches, queryClient]
+    [getFavoriteModeConditions, invalidateFavoriteModeCaches, updateCachedPostList]
   );
 
   const handleToggleFavorite = React.useCallback(

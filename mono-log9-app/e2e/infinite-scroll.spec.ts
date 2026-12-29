@@ -1,4 +1,8 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+
+// スタブ投稿は全テストで共有される。末尾の投稿を消すテストが、ほかの追加読み込みの
+// カーソルを無効にしないよう、このファイル内は順番に実行する。
+test.describe.configure({ mode: "default" });
 
 test("メモ一覧で無限スクロールにより追加取得される", async ({ page }) => {
   await page.goto("/?stubAuth=1&view=memo");
@@ -96,4 +100,57 @@ test("モード切替と戻るを繰り返してもメモのスクロール位�
       message: "3回目の戻る後もメモのスクロール位置が最上部にならないこと",
     })
     .toBeGreaterThan(0);
+});
+
+const cards = (page: Page) => page.locator('[data-testid^="post-card-"]');
+
+async function openMemoList(page: Page) {
+  await page.setViewportSize({ width: 1280, height: 480 });
+  await page.goto("/?stubAuth=1&view=memo");
+  await expect(cards(page)).toHaveCount(10);
+  await expect(page.getByTestId("posts-load-more-sentinel")).toBeAttached();
+}
+
+async function saveMemo(page: Page, content: string) {
+  await page.getByLabel("メモ本文").fill(content);
+  await page.getByRole("button", { name: "保存する" }).click();
+  await expect(cards(page).filter({ hasText: content })).toBeVisible();
+}
+
+async function loadToEnd(page: Page) {
+  await expect(async () => {
+    await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+    await expect(page.getByTestId("posts-load-more-sentinel")).toHaveCount(0, { timeout: 200 });
+  }).toPass({ timeout: 10_000 });
+  await expect(page.getByRole("button", { name: "追加取得を再試行" })).toHaveCount(0);
+  await expect(page.getByText("cursor is invalid")).toHaveCount(0);
+  return cards(page).evaluateAll((elements) => elements.map((element) => element.dataset.testid));
+}
+
+test("メモを追加した後に最後まで読み込んでも投稿が抜けない", async ({ page }) => {
+  await openMemoList(page);
+  const initialIds = await cards(page).evaluateAll((elements) => elements.map((element) => element.dataset.testid));
+
+  await saveMemo(page, `e2e-pagination-add-${Date.now()}`);
+  const ids = await loadToEnd(page);
+
+  expect(ids).toEqual(expect.arrayContaining(initialIds));
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.length).toBeGreaterThan(11);
+});
+
+test("読み込み済みの末尾をごみ箱へ移しても続きを読み込める", async ({ page }) => {
+  await openMemoList(page);
+
+  const last = cards(page).last();
+  const lastId = await last.getAttribute("data-testid");
+  await last.getByRole("button", { name: "削除" }).click();
+  await expect(page.getByTestId(lastId!)).toHaveCount(0);
+  // 再取得中は sentinel が外れるため、1ページ目が揃うのを待ってから読み進める。
+  await expect.poll(() => cards(page).count()).toBeGreaterThanOrEqual(10);
+  const ids = await loadToEnd(page);
+
+  expect(ids).not.toContain(lastId);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids.length).toBeGreaterThan(10);
 });
