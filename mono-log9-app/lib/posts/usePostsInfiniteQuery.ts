@@ -50,7 +50,7 @@ export function usePostsInfiniteQuery(
       }
 
       const page = result.data;
-      if (condition.view === "trash" && page.nextCursor) {
+      if (page.nextCursor) {
         return { ...page, cursorAnchorId: page.items.at(-1)?.id };
       }
       return page;
