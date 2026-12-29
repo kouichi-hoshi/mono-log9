@@ -146,9 +146,11 @@ test("読み込み済みの末尾をごみ箱へ移しても続きを読み込�
   const lastId = await last.getAttribute("data-testid");
   await last.getByRole("button", { name: "削除" }).click();
   await expect(page.getByTestId(lastId!)).toHaveCount(0);
+  // 再取得中は sentinel が外れるため、1ページ目が揃うのを待ってから読み進める。
+  await expect.poll(() => cards(page).count()).toBeGreaterThanOrEqual(10);
   const ids = await loadToEnd(page);
 
   expect(ids).not.toContain(lastId);
   expect(new Set(ids).size).toBe(ids.length);
-  expect(ids.length).toBeGreaterThan(9);
+  expect(ids.length).toBeGreaterThan(10);
 });
