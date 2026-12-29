@@ -14,8 +14,6 @@ tags:
 | 種類  | ローカル開発     | ローカルテスト   | STG    | PRD    |
 | --- | ---------- | --------- | ------ | ------ |
 | env | .env.local | .env.test | Vercel | Vercel |
-## miro MCP 用
-- .env.miro
 
 ## 環境変数設計
 
