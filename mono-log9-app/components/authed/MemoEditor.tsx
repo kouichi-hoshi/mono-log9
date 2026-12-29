@@ -60,7 +60,7 @@ export default function MemoEditor({
 
   return (
     <>
-      <div className="flex items-stretch gap-2">
+      <div className="grid gap-2">
         <input
           ref={inputRef}
           type="text"
@@ -75,27 +75,29 @@ export default function MemoEditor({
             }
           }}
           placeholder="メモを書く"
-          className="min-w-0 flex-1 rounded-md border border-foreground/20 bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
+          className="min-h-11 w-full rounded-md border border-foreground/20 bg-background px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-foreground/20"
         />
-        {isEditing && (
+        <div className="grid auto-cols-fr grid-flow-col gap-2 md:flex md:justify-end">
+          {isEditing && (
+            <Button
+              type="button"
+              variant="outline"
+              className="min-w-24 px-4"
+              onClick={handleCancel}
+              disabled={isSaving}
+            >
+              キャンセル
+            </Button>
+          )}
           <Button
             type="button"
-            variant="outline"
             className="min-w-24 px-4"
-            onClick={handleCancel}
+            onClick={handleSave}
             disabled={isSaving}
           >
-            キャンセル
+            {isSaving ? "保存中..." : isEditing ? "更新する" : "保存する"}
           </Button>
-        )}
-        <Button
-          type="button"
-          className="min-w-24 px-4"
-          onClick={handleSave}
-          disabled={isSaving}
-        >
-          {isSaving ? "保存中..." : isEditing ? "更新する" : "保存する"}
-        </Button>
+        </div>
       </div>
 
       {showAlert && (
